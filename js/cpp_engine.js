@@ -1,0 +1,1072 @@
+// Client-side C++ DSA Interpreter & Step-by-Step Recursion Tree Tracer
+// Supports common competitive programming / PTIT / VNOI C++ subsets right in the browser (GitHub Pages friendly).
+
+const MAX_STEPS = 420;
+const MAX_DEPTH = 14;
+const MAX_LOOP_ITERS = 500;
+
+class ReturnSignal {
+  constructor(value) { this.value = value; }
+}
+class BreakSignal {}
+class ContinueSignal {}
+
+function stripCommentsAndDirectives(src) {
+  const lines = src.split('\n');
+  const defines = new Map();
+  let inBlock = false;
+  const cleaned = lines.map(line => {
+    let out = '';
+    let i = 0;
+    let inStr = false;
+    let strChar = '';
+    while (i < line.length) {
+      if (inBlock) {
+        if (line[i] === '*' && line[i + 1] === '/') {
+          inBlock = false;
+          i += 2;
+        } else {
+          i++;
+        }
+        continue;
+      }
+      if (inStr) {
+        if (line[i] === '\\' && i + 1 < line.length) {
+          out += line[i] + line[i + 1];
+          i += 2;
+        } else {
+          if (line[i] === strChar) inStr = false;
+          out += line[i++];
+        }
+        continue;
+      }
+      if (line[i] === '"' || line[i] === "'") {
+        inStr = true;
+        strChar = line[i];
+        out += line[i++];
+        continue;
+      }
+      if (line[i] === '/' && line[i + 1] === '/') break;
+      if (line[i] === '/' && line[i + 1] === '*') {
+        inBlock = true;
+        i += 2;
+        continue;
+      }
+      out += line[i++];
+    }
+
+    const trimmed = out.trim();
+    if (trimmed.startsWith('#define')) {
+      const m = trimmed.match(/^#define\s+([A-Za-z_]\w*)\s+(.+)$/);
+      if (m) defines.set(m[1], m[2].trim());
+      return '';
+    }
+    if (trimmed.startsWith('#')) return '';
+    if (trimmed.startsWith('using ')) return '';
+    if (trimmed.startsWith('typedef ')) return '';
+    return out;
+  });
+
+  // Apply simple #define substitutions
+  return cleaned.map(l => {
+    let res = l;
+    for (const [k, v] of defines.entries()) {
+      res = res.replace(new RegExp(`\\b${k}\\b`, 'g'), v);
+    }
+    return res;
+  }).join('\n');
+}
+
+function tokenize(code) {
+  const tokens = [];
+  let i = 0;
+  let line = 1;
+  const twoChar = new Set(['==', '!=', '<=', '>=', '&&', '||', '++', '--', '+=', '-=', '*=', '/=', '%=', '<<', '>>', '::', '->']);
+  const singleChar = new Set(['{', '}', '(', ')', '[', ']', ';', ',', '.', ':', '?', '=', '+', '-', '*', '/', '%', '<', '>', '!', '&', '|']);
+
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === '\n') { line++; i++; continue; }
+    if (/\s/.test(ch)) { i++; continue; }
+
+    // String or char literal
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      let val = '';
+      i++;
+      while (i < code.length && code[i] !== q) {
+        if (code[i] === '\\' && i + 1 < code.length) {
+          const esc = code[i + 1];
+          if (esc === 'n') val += '\n';
+          else if (esc === 't') val += '\t';
+          else val += esc;
+          i += 2;
+        } else {
+          val += code[i++];
+        }
+      }
+      i++; // closing quote
+      tokens.push({ type: q === '"' ? 'STRING' : 'CHAR', value: val, line });
+      continue;
+    }
+
+    // Number
+    if (/[0-9]/.test(ch)) {
+      let num = '';
+      while (i < code.length && /[0-9.]/.test(code[i])) num += code[i++];
+      if (i < code.length && (code[i] === 'L' || code[i] === 'l' || code[i] === 'U' || code[i] === 'u')) {
+        while (i < code.length && /[LlUu]/.test(code[i])) i++;
+      }
+      tokens.push({ type: 'NUMBER', value: Number(num), line });
+      continue;
+    }
+
+    // Identifier / keyword
+    if (/[A-Za-z_]/.test(ch)) {
+      let id = '';
+      while (i < code.length && /[A-Za-z0-9_]/.test(code[i])) id += code[i++];
+      tokens.push({ type: 'IDENT', value: id, line });
+      continue;
+    }
+
+    // Two-char operator
+    const pair = code.slice(i, i + 2);
+    if (twoChar.has(pair)) {
+      tokens.push({ type: 'OP', value: pair, line });
+      i += 2;
+      continue;
+    }
+
+    // Single-char symbol
+    if (singleChar.has(ch)) {
+      tokens.push({ type: 'OP', value: ch, line });
+      i++;
+      continue;
+    }
+
+    i++; // skip unknown
+  }
+  return tokens;
+}
+
+const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'll', 'std']);
+const KEYWORDS = new Set(['if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false']);
+
+class Parser {
+  constructor(tokens) {
+    this.tokens = tokens;
+    this.pos = 0;
+  }
+  peek(off = 0) { return this.tokens[this.pos + off] || null; }
+  next() { return this.tokens[this.pos++] || null; }
+  is(val, off = 0) {
+    const t = this.peek(off);
+    return t && t.value === val;
+  }
+  expect(val) {
+    const t = this.next();
+    if (!t || t.value !== val) {
+      throw new Error(`Lỗi cú pháp gần dòng ${t ? t.line : 'cuối'}: cần '${val}' nhưng gặp '${t ? t.value : 'EOF'}'.`);
+    }
+    return t;
+  }
+  match(val) {
+    if (this.is(val)) { this.pos++; return true; }
+    return false;
+  }
+
+  isTypeStart(off = 0) {
+    const t = this.peek(off);
+    if (!t || t.type !== 'IDENT') return false;
+    return TYPE_STARTS.has(t.value);
+  }
+
+  parseType() {
+    let base = '';
+    while (this.peek() && (this.is('const') || this.is('unsigned') || this.is('static'))) {
+      this.next();
+    }
+    if (this.is('std') && this.is('::', 1)) {
+      this.next(); this.next();
+    }
+    const t = this.next();
+    if (!t) throw new Error('Thiếu kiểu dữ liệu.');
+    base = t.value;
+    if (base === 'long' && this.is('long')) { this.next(); base = 'long long'; }
+    if (base === 'vector' || base === 'stack' || base === 'queue') {
+      if (this.match('<')) {
+        let depth = 1;
+        let inner = '';
+        while (depth > 0 && this.peek()) {
+          const x = this.next();
+          if (x.value === '<') depth++;
+          else if (x.value === '>') depth--;
+          if (depth > 0) inner += x.value;
+        }
+        return { kind: base, inner };
+      }
+    }
+    // Reference &
+    this.match('&');
+    return { kind: 'scalar', base };
+  }
+
+  parseProgram() {
+    const globals = [];
+    const functions = [];
+    while (this.peek()) {
+      if (this.is(';')) { this.next(); continue; }
+      const savePos = this.pos;
+      if (this.isTypeStart()) {
+        const type = this.parseType();
+        const nameTok = this.peek();
+        if (nameTok && nameTok.type === 'IDENT' && this.is('(', 1)) {
+          const fn = this.parseFunction(type);
+          functions.push(fn);
+          continue;
+        }
+        this.pos = savePos;
+        globals.push(this.parseVarDecl());
+      } else {
+        throw new Error(`Không hiểu khai báo ở dòng ${this.peek().line}: '${this.peek().value}'`);
+      }
+    }
+    return { globals, functions };
+  }
+
+  parseFunction(retType) {
+    const nameTok = this.next();
+    this.expect('(');
+    const params = [];
+    while (!this.is(')') && this.peek()) {
+      const pType = this.parseType();
+      this.match('&');
+      const pName = this.next();
+      params.push({ type: pType, name: pName.value });
+      this.match(',');
+    }
+    this.expect(')');
+    const body = this.parseBlock();
+    return { name: nameTok.value, retType, params, body, line: nameTok.line };
+  }
+
+  parseBlock() {
+    const line = this.peek()?.line || 1;
+    this.expect('{');
+    const stmts = [];
+    while (!this.is('}') && this.peek()) {
+      stmts.push(this.parseStmt());
+    }
+    this.expect('}');
+    return { kind: 'block', stmts, line };
+  }
+
+  parseVarDecl(consumeSemi = true) {
+    const line = this.peek()?.line || 1;
+    const type = this.parseType();
+    const decls = [];
+    do {
+      this.match('&');
+      const nameTok = this.next();
+      if (!nameTok || nameTok.type !== 'IDENT') {
+        throw new Error(`Thiếu tên biến ở dòng ${line}.`);
+      }
+      const dims = [];
+      while (this.match('[')) {
+        if (this.is(']')) {
+          dims.push(null);
+        } else {
+          dims.push(this.parseExpr());
+        }
+        this.expect(']');
+      }
+      let init = null;
+      if (this.match('=')) {
+        if (this.is('{')) {
+          init = this.parseInitList();
+        } else {
+          init = this.parseExpr();
+        }
+      }
+      decls.push({ name: nameTok.value, dims, init, line: nameTok.line });
+    } while (this.match(','));
+    if (consumeSemi) this.expect(';');
+    return { kind: 'vardecl', type, decls, line };
+  }
+
+  parseInitList() {
+    this.expect('{');
+    const items = [];
+    while (!this.is('}') && this.peek()) {
+      if (this.is('{')) items.push(this.parseInitList());
+      else items.push(this.parseExpr());
+      this.match(',');
+    }
+    this.expect('}');
+    return { kind: 'initlist', items };
+  }
+
+  parseStmt() {
+    const t = this.peek();
+    if (!t) return { kind: 'empty', line: 1 };
+    if (this.is(';')) { this.next(); return { kind: 'empty', line: t.line }; }
+    if (this.is('{')) return this.parseBlock();
+
+    if (this.is('if')) {
+      this.next();
+      this.expect('(');
+      const cond = this.parseExpr();
+      this.expect(')');
+      const thenStmt = this.parseStmt();
+      let elseStmt = null;
+      if (this.match('else')) elseStmt = this.parseStmt();
+      return { kind: 'if', cond, thenStmt, elseStmt, line: t.line };
+    }
+
+    if (this.is('for')) {
+      this.next();
+      this.expect('(');
+      let init = null;
+      if (!this.is(';')) {
+        if (this.isTypeStart()) init = this.parseVarDecl(false);
+        else init = this.parseExpr();
+      }
+      this.expect(';');
+      const cond = this.is(';') ? null : this.parseExpr();
+      this.expect(';');
+      const update = this.is(')') ? null : this.parseExpr();
+      this.expect(')');
+      const body = this.parseStmt();
+      return { kind: 'for', init, cond, update, body, line: t.line };
+    }
+
+    if (this.is('while')) {
+      this.next();
+      this.expect('(');
+      const cond = this.parseExpr();
+      this.expect(')');
+      const body = this.parseStmt();
+      return { kind: 'while', cond, body, line: t.line };
+    }
+
+    if (this.is('return')) {
+      this.next();
+      const expr = this.is(';') ? null : this.parseExpr();
+      this.expect(';');
+      return { kind: 'return', expr, line: t.line };
+    }
+
+    if (this.is('break')) { this.next(); this.expect(';'); return { kind: 'break', line: t.line }; }
+    if (this.is('continue')) { this.next(); this.expect(';'); return { kind: 'continue', line: t.line }; }
+
+    if (this.is('cin') || (this.is('std') && this.is('::', 1) && this.is('cin', 2))) {
+      if (this.is('std')) { this.next(); this.next(); }
+      this.next();
+      const targets = [];
+      while (this.match('>>')) targets.push(this.parseExpr());
+      this.expect(';');
+      return { kind: 'cin', targets, line: t.line };
+    }
+
+    if (this.is('cout') || (this.is('std') && this.is('::', 1) && this.is('cout', 2))) {
+      if (this.is('std')) { this.next(); this.next(); }
+      this.next();
+      const parts = [];
+      while (this.match('<<')) parts.push(this.parseShiftArg());
+      this.expect(';');
+      return { kind: 'cout', parts, line: t.line };
+    }
+
+    if (this.isTypeStart()) {
+      return this.parseVarDecl();
+    }
+
+    const expr = this.parseExpr();
+    this.expect(';');
+    return { kind: 'expr', expr, line: t.line };
+  }
+
+  parseShiftArg() {
+    // Allow arithmetic/comparisons inside cout << (...) without stealing <<
+    return this.parseTernary();
+  }
+
+  parseExpr() {
+    let left = this.parseAssign();
+    return left;
+  }
+
+  parseAssign() {
+    const left = this.parseTernary();
+    const t = this.peek();
+    if (t && t.type === 'OP' && ['=', '+=', '-=', '*=', '/=', '%='].includes(t.value)) {
+      const op = this.next().value;
+      const right = this.parseAssign();
+      return { kind: 'assign', op, left, right, line: t.line };
+    }
+    return left;
+  }
+
+  parseTernary() {
+    const cond = this.parseOr();
+    if (this.match('?')) {
+      const a = this.parseExpr();
+      this.expect(':');
+      const b = this.parseTernary();
+      return { kind: 'ternary', cond, a, b };
+    }
+    return cond;
+  }
+
+  parseOr() {
+    let left = this.parseAnd();
+    while (this.match('||')) left = { kind: 'bin', op: '||', left, right: this.parseAnd() };
+    return left;
+  }
+
+  parseAnd() {
+    let left = this.parseEq();
+    while (this.match('&&')) left = { kind: 'bin', op: '&&', left, right: this.parseEq() };
+    return left;
+  }
+
+  parseEq() {
+    let left = this.parseRel();
+    while (this.is('==') || this.is('!=')) {
+      const op = this.next().value;
+      left = { kind: 'bin', op, left, right: this.parseRel() };
+    }
+    return left;
+  }
+
+  parseRel() {
+    let left = this.parseAdd();
+    while (this.is('<') || this.is('<=') || this.is('>') || this.is('>=')) {
+      const op = this.next().value;
+      left = { kind: 'bin', op, left, right: this.parseAdd() };
+    }
+    return left;
+  }
+
+  parseAdd() {
+    let left = this.parseMul();
+    while (this.is('+') || this.is('-')) {
+      const op = this.next().value;
+      left = { kind: 'bin', op, left, right: this.parseMul() };
+    }
+    return left;
+  }
+
+  parseMul() {
+    let left = this.parseUnary();
+    while (this.is('*') || this.is('/') || this.is('%')) {
+      const op = this.next().value;
+      left = { kind: 'bin', op, left, right: this.parseUnary() };
+    }
+    return left;
+  }
+
+  parseUnary() {
+    const t = this.peek();
+    if (t && ['!', '-', '+', '++', '--'].includes(t.value)) {
+      const op = this.next().value;
+      return { kind: 'unary', op, expr: this.parseUnary(), line: t.line };
+    }
+    return this.parsePostfix();
+  }
+
+  parsePostfix() {
+    let expr = this.parsePrimary();
+    while (this.peek()) {
+      if (this.match('[')) {
+        const idx = this.parseExpr();
+        this.expect(']');
+        expr = { kind: 'index', target: expr, index: idx };
+      } else if (this.match('.')) {
+        const mem = this.next();
+        if (this.match('(')) {
+          const args = [];
+          while (!this.is(')') && this.peek()) {
+            args.push(this.parseExpr());
+            this.match(',');
+          }
+          this.expect(')');
+          expr = { kind: 'method', target: expr, method: mem.value, args, line: mem.line };
+        } else {
+          expr = { kind: 'member', target: expr, member: mem.value };
+        }
+      } else if (this.is('++') || this.is('--')) {
+        const op = this.next().value;
+        expr = { kind: 'postfix', op, target: expr };
+      } else {
+        break;
+      }
+    }
+    return expr;
+  }
+
+  parsePrimary() {
+    const t = this.peek();
+    if (!t) throw new Error('Biểu thức kết thúc đột ngột.');
+
+    if (this.match('(')) {
+      // ignore simple C-style cast like (int)x
+      if (this.isTypeStart() && this.is(')', 1)) {
+        this.next();
+        this.expect(')');
+        return this.parseUnary();
+      }
+      const expr = this.parseExpr();
+      this.expect(')');
+      return expr;
+    }
+
+    if (t.type === 'NUMBER') { this.next(); return { kind: 'lit', value: t.value }; }
+    if (t.type === 'STRING') { this.next(); return { kind: 'lit', value: t.value, isStr: true }; }
+    if (t.type === 'CHAR') { this.next(); return { kind: 'lit', value: t.value, isChar: true }; }
+    if (t.type === 'IDENT') {
+      this.next();
+      if (t.value === 'true') return { kind: 'lit', value: 1 };
+      if (t.value === 'false') return { kind: 'lit', value: 0 };
+      if (t.value === 'endl') return { kind: 'lit', value: '\n', isStr: true };
+      if (t.value === 'std' && this.match('::')) {
+        const sub = this.next();
+        if (sub.value === 'endl') return { kind: 'lit', value: '\n', isStr: true };
+        if (this.match('(')) {
+          const args = [];
+          while (!this.is(')') && this.peek()) { args.push(this.parseExpr()); this.match(','); }
+          this.expect(')');
+          return { kind: 'call', name: sub.value, args, line: sub.line };
+        }
+        return { kind: 'var', name: sub.value, line: sub.line };
+      }
+      if (this.match('(')) {
+        const args = [];
+        while (!this.is(')') && this.peek()) {
+          args.push(this.parseExpr());
+          this.match(',');
+        }
+        this.expect(')');
+        return { kind: 'call', name: t.value, args, line: t.line };
+      }
+      return { kind: 'var', name: t.value, line: t.line };
+    }
+
+    throw new Error(`Token không hợp lệ ở dòng ${t.line}: '${t.value}'.`);
+  }
+}
+
+function makeDefault(type, dims = []) {
+  if (dims.length > 0) {
+    const size = Math.min(Math.max(dims[0] || 0, 0), 60);
+    const rest = dims.slice(1);
+    return Array.from({ length: size }, () => makeDefault(type, rest));
+  }
+  if (type.kind === 'vector') return [];
+  if (type.kind === 'stack') return [];
+  if (type.kind === 'queue') return [];
+  if (type.base === 'string') return '';
+  return 0;
+}
+
+function cloneVal(v) {
+  if (Array.isArray(v)) return v.map(cloneVal);
+  return v;
+}
+
+/**
+ * Compile and trace C++ source code with given stdin text.
+ */
+export function runCppTrace(sourceCode, stdinText = '') {
+  const rawLines = sourceCode.split('\n');
+  const preprocessed = stripCommentsAndDirectives(sourceCode);
+  const tokens = tokenize(preprocessed);
+  const parser = new Parser(tokens);
+  const program = parser.parseProgram();
+
+  const fnMap = new Map(program.functions.map(f => [f.name, f]));
+  if (!fnMap.has('main')) {
+    throw new Error('Không tìm thấy hàm main() trong code C++.');
+  }
+
+  const stdinTokens = stdinText.trim() ? stdinText.trim().split(/\s+/) : [];
+  let stdinIdx = 0;
+
+  const globalEnv = new Map();
+  const varTypes = new Map();
+  const output = [];
+  let currentLineOut = '';
+
+  const treeNodes = [];
+  const treeEdges = [];
+  const callStack = [];
+  const visitedNodes = new Set();
+  const doneLeaves = new Set();
+  const steps = [];
+  let nodeSeq = 0;
+  let truncated = false;
+
+  function snapshotGlobals() {
+    const arrays = [];
+    const vars = [];
+    for (const [k, v] of globalEnv.entries()) {
+      if (Array.isArray(v)) {
+        // show compact slice of 1D arrays/vectors/stacks/queues
+        if (v.length === 0 || !Array.isArray(v[0])) {
+          const cap = Math.min(v.length, 10);
+          arrays.push({
+            name: k,
+            kind: varTypes.get(k) || 'array',
+            values: v.slice(0, cap).map(x => (typeof x === 'boolean' ? (x ? 1 : 0) : x))
+          });
+        }
+      } else {
+        vars.push({ name: k, value: v });
+      }
+    }
+    return { arrays, vars };
+  }
+
+  function pushStep(line, title, desc, extra = {}) {
+    if (steps.length >= MAX_STEPS) {
+      truncated = true;
+      return;
+    }
+    const snap = snapshotGlobals();
+    steps.push({
+      line,
+      title,
+      desc,
+      activeNode: extra.activeNode ?? (callStack.length ? callStack[callStack.length - 1] : null),
+      visitedNodes: Array.from(visitedNodes),
+      doneLeaves: Array.from(doneLeaves),
+      activeEdge: extra.activeEdge || null,
+      returnArrow: extra.returnArrow || null,
+      output: [...output],
+      memory: {
+        arrays: snap.arrays,
+        vars: [...snap.vars, ...(extra.locals || [])],
+        hint: extra.hint || ''
+      }
+    });
+  }
+
+  function getEnv(scopes, name) {
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      if (scopes[i].has(name)) return scopes[i];
+    }
+    return null;
+  }
+
+  function readLValRef(expr, scopes) {
+    if (expr.kind === 'var') {
+      const env = getEnv(scopes, expr.name);
+      if (!env) throw new Error(`Biến '${expr.name}' chưa được khai báo.`);
+      return { get: () => env.get(expr.name), set: (v) => env.set(expr.name, v), name: expr.name };
+    }
+    if (expr.kind === 'index') {
+      const baseRef = readLValRef(expr.target, scopes);
+      const idx = Math.trunc(evalExpr(expr.index, scopes));
+      const arr = baseRef.get();
+      if (!Array.isArray(arr) && typeof arr !== 'string') {
+        throw new Error(`'${baseRef.name}' không phải mảng/vector.`);
+      }
+      return {
+        get: () => arr[idx] ?? 0,
+        set: (v) => {
+          if (typeof arr === 'string') {
+            const chars = arr.split('');
+            chars[idx] = String(v);
+            baseRef.set(chars.join(''));
+          } else {
+            while (arr.length <= idx) arr.push(0);
+            arr[idx] = v;
+          }
+        },
+        name: `${baseRef.name}[${idx}]`
+      };
+    }
+    throw new Error('Không thể gán giá trị cho biểu thức này.');
+  }
+
+  function evalInitList(node, scopes) {
+    return node.items.map(it => it.kind === 'initlist' ? evalInitList(it, scopes) : evalExpr(it, scopes));
+  }
+
+  function evalExpr(expr, scopes) {
+    if (!expr) return 0;
+    if (steps.length >= MAX_STEPS) { truncated = true; return 0; }
+
+    switch (expr.kind) {
+      case 'lit': return expr.value;
+      case 'var': {
+        const env = getEnv(scopes, expr.name);
+        if (!env) return 0;
+        return env.get(expr.name);
+      }
+      case 'index': {
+        const arr = evalExpr(expr.target, scopes);
+        const idx = Math.trunc(evalExpr(expr.index, scopes));
+        if (typeof arr === 'string') return arr[idx] ?? '';
+        if (Array.isArray(arr)) return arr[idx] ?? 0;
+        return 0;
+      }
+      case 'unary': {
+        if (expr.op === '++' || expr.op === '--') {
+          const ref = readLValRef(expr.expr, scopes);
+          const nv = (Number(ref.get()) || 0) + (expr.op === '++' ? 1 : -1);
+          ref.set(nv);
+          return nv;
+        }
+        const v = evalExpr(expr.expr, scopes);
+        if (expr.op === '!') return v ? 0 : 1;
+        if (expr.op === '-') return -Number(v);
+        return +Number(v);
+      }
+      case 'postfix': {
+        const ref = readLValRef(expr.target, scopes);
+        const old = Number(ref.get()) || 0;
+        ref.set(old + (expr.op === '++' ? 1 : -1));
+        return old;
+      }
+      case 'bin': {
+        if (expr.op === '&&') return evalExpr(expr.left, scopes) ? (evalExpr(expr.right, scopes) ? 1 : 0) : 0;
+        if (expr.op === '||') return evalExpr(expr.left, scopes) ? 1 : (evalExpr(expr.right, scopes) ? 1 : 0);
+        const l = evalExpr(expr.left, scopes);
+        const r = evalExpr(expr.right, scopes);
+        switch (expr.op) {
+          case '+': return (typeof l === 'string' || typeof r === 'string') ? String(l) + String(r) : l + r;
+          case '-': return Number(l) - Number(r);
+          case '*': return Number(l) * Number(r);
+          case '/': return (Number.isInteger(l) && Number.isInteger(r) && r !== 0) ? Math.trunc(l / r) : (r === 0 ? 0 : l / r);
+          case '%': return r === 0 ? 0 : Math.trunc(l) % Math.trunc(r);
+          case '==': return l == r ? 1 : 0;
+          case '!=': return l != r ? 1 : 0;
+          case '<': return l < r ? 1 : 0;
+          case '<=': return l <= r ? 1 : 0;
+          case '>': return l > r ? 1 : 0;
+          case '>=': return l >= r ? 1 : 0;
+        }
+        return 0;
+      }
+      case 'ternary':
+        return evalExpr(expr.cond, scopes) ? evalExpr(expr.a, scopes) : evalExpr(expr.b, scopes);
+      case 'assign': {
+        const ref = readLValRef(expr.left, scopes);
+        const rv = evalExpr(expr.right, scopes);
+        let nv = rv;
+        if (expr.op !== '=') {
+          const cur = ref.get();
+          if (expr.op === '+=') nv = (typeof cur === 'string' || typeof rv === 'string') ? String(cur) + String(rv) : Number(cur) + Number(rv);
+          else if (expr.op === '-=') nv = Number(cur) - Number(rv);
+          else if (expr.op === '*=') nv = Number(cur) * Number(rv);
+          else if (expr.op === '/=') nv = rv === 0 ? 0 : Math.trunc(Number(cur) / Number(rv));
+          else if (expr.op === '%=') nv = rv === 0 ? 0 : Math.trunc(Number(cur)) % Math.trunc(Number(rv));
+        }
+        ref.set(cloneVal(nv));
+        return nv;
+      }
+      case 'method': {
+        const objRef = readLValRef(expr.target, scopes);
+        const obj = objRef.get();
+        const m = expr.method;
+        const args = expr.args.map(a => evalExpr(a, scopes));
+        if (m === 'push_back' || m === 'push') {
+          if (Array.isArray(obj)) obj.push(args[0]);
+          pushStep(expr.line, `${objRef.name}.${m}(${args[0]})`, `Thêm phần tử <strong>${args[0]}</strong> vào <code>${objRef.name}</code>.`);
+          return 0;
+        }
+        if (m === 'pop_back') {
+          if (Array.isArray(obj)) obj.pop();
+          return 0;
+        }
+        if (m === 'pop') {
+          const k = varTypes.get(objRef.name);
+          if (Array.isArray(obj)) {
+            const removed = k === 'queue' ? obj.shift() : obj.pop();
+            pushStep(expr.line, `${objRef.name}.pop()`, `Lấy phần tử <strong>${removed}</strong> ra khỏi <code>${objRef.name}</code>.`);
+          }
+          return 0;
+        }
+        if (m === 'top' || m === 'back') return Array.isArray(obj) ? obj[obj.length - 1] : 0;
+        if (m === 'front') return Array.isArray(obj) ? obj[0] : 0;
+        if (m === 'size' || m === 'length') return obj?.length ?? 0;
+        if (m === 'empty') return (!obj || obj.length === 0) ? 1 : 0;
+        if (m === 'clear') { if (Array.isArray(obj)) obj.length = 0; return 0; }
+        return 0;
+      }
+      case 'call': {
+        const args = expr.args.map(a => evalExpr(a, scopes));
+        if (expr.name === 'min') return Math.min(...args);
+        if (expr.name === 'max') return Math.max(...args);
+        if (expr.name === 'abs') return Math.abs(args[0]);
+        if (expr.name === 'sqrt') return Math.sqrt(args[0]);
+        if (expr.name === 'pow') return Math.pow(args[0], args[1]);
+        if (expr.name === 'to_string') return String(args[0]);
+        if (expr.name === 'swap' && expr.args.length === 2) {
+          const r1 = readLValRef(expr.args[0], scopes);
+          const r2 = readLValRef(expr.args[1], scopes);
+          const tmp = r1.get();
+          r1.set(r2.get());
+          r2.set(tmp);
+          return 0;
+        }
+        const fn = fnMap.get(expr.name);
+        if (!fn) throw new Error(`Không tìm thấy hàm '${expr.name}()' ở dòng ${expr.line}.`);
+        return callFunction(fn, args, expr.line);
+      }
+    }
+    return 0;
+  }
+
+  function execVarDecl(stmt, scopes, targetEnv) {
+    for (const d of stmt.decls) {
+      const dims = d.dims.map(dm => dm ? Math.trunc(evalExpr(dm, scopes)) : 0);
+      let val;
+      if (d.init) {
+        if (d.init.kind === 'initlist') val = evalInitList(d.init, scopes);
+        else val = cloneVal(evalExpr(d.init, scopes));
+      } else {
+        val = makeDefault(stmt.type, dims);
+      }
+      targetEnv.set(d.name, val);
+      if (stmt.type.kind === 'stack' || stmt.type.kind === 'queue' || stmt.type.kind === 'vector') {
+        varTypes.set(d.name, stmt.type.kind);
+      }
+    }
+  }
+
+  function execStmt(stmt, scopes) {
+    if (!stmt || steps.length >= MAX_STEPS) {
+      if (steps.length >= MAX_STEPS) truncated = true;
+      return;
+    }
+
+    switch (stmt.kind) {
+      case 'empty': return;
+      case 'block': {
+        const inner = new Map();
+        scopes.push(inner);
+        try {
+          for (const s of stmt.stmts) execStmt(s, scopes);
+        } finally {
+          scopes.pop();
+        }
+        return;
+      }
+      case 'vardecl':
+        execVarDecl(stmt, scopes, scopes[scopes.length - 1]);
+        return;
+      case 'expr':
+        evalExpr(stmt.expr, scopes);
+        return;
+      case 'if': {
+        const c = evalExpr(stmt.cond, scopes);
+        if (c) execStmt(stmt.thenStmt, scopes);
+        else if (stmt.elseStmt) execStmt(stmt.elseStmt, scopes);
+        return;
+      }
+      case 'for': {
+        const loopScope = new Map();
+        scopes.push(loopScope);
+        try {
+          if (stmt.init) {
+            if (stmt.init.kind === 'vardecl') execVarDecl(stmt.init, scopes, loopScope);
+            else evalExpr(stmt.init, scopes);
+          }
+          let iter = 0;
+          while (!stmt.cond || evalExpr(stmt.cond, scopes)) {
+            if (++iter > MAX_LOOP_ITERS || steps.length >= MAX_STEPS) { truncated = true; break; }
+            try {
+              execStmt(stmt.body, scopes);
+            } catch (sig) {
+              if (sig instanceof BreakSignal) break;
+              if (sig instanceof ContinueSignal) { /* fallthrough to update */ }
+              else throw sig;
+            }
+            if (stmt.update) evalExpr(stmt.update, scopes);
+          }
+        } finally {
+          scopes.pop();
+        }
+        return;
+      }
+      case 'while': {
+        let iter = 0;
+        while (evalExpr(stmt.cond, scopes)) {
+          if (++iter > MAX_LOOP_ITERS || steps.length >= MAX_STEPS) { truncated = true; break; }
+          try {
+            execStmt(stmt.body, scopes);
+          } catch (sig) {
+            if (sig instanceof BreakSignal) break;
+            if (sig instanceof ContinueSignal) continue;
+            throw sig;
+          }
+        }
+        return;
+      }
+      case 'break': throw new BreakSignal();
+      case 'continue': throw new ContinueSignal();
+      case 'return': {
+        const val = stmt.expr ? evalExpr(stmt.expr, scopes) : undefined;
+        throw new ReturnSignal(val);
+      }
+      case 'cin': {
+        for (const t of stmt.targets) {
+          const ref = readLValRef(t, scopes);
+          const tok = stdinTokens[stdinIdx++];
+          if (tok === undefined) {
+            ref.set(0);
+          } else {
+            const num = Number(tok);
+            ref.set(isNaN(num) ? tok : num);
+          }
+        }
+        pushStep(stmt.line, 'Đọc input (cin)', `Nạp dữ liệu từ ô INPUT vào bộ nhớ.`);
+        return;
+      }
+      case 'cout': {
+        let flushed = false;
+        for (const p of stmt.parts) {
+          const val = evalExpr(p, scopes);
+          const s = String(val);
+          if (s.includes('\n')) {
+            const chunks = s.split('\n');
+            currentLineOut += chunks[0];
+            if (currentLineOut.trim()) {
+              output.push(currentLineOut.trim());
+              flushed = true;
+            }
+            currentLineOut = chunks.slice(1).join(' ');
+          } else {
+            currentLineOut += s;
+          }
+        }
+        const curNodeId = callStack.length ? callStack[callStack.length - 1] : null;
+        if (curNodeId && flushed) {
+          doneLeaves.add(curNodeId);
+          const nObj = treeNodes.find(n => n.id === curNodeId);
+          if (nObj && !nObj.isLeaf && callStack.length >= 2) {
+            nObj.isLeaf = true;
+            nObj.label = output[output.length - 1];
+          }
+        }
+        pushStep(
+          stmt.line,
+          `In kết quả: ${output[output.length - 1] ?? currentLineOut.trim()}`,
+          `Thực hiện lệnh <code>cout</code> xuất nghiệm ra màn hình.`,
+          { activeNode: curNodeId }
+        );
+        return;
+      }
+    }
+  }
+
+  function callFunction(fn, args, callLine) {
+    if (callStack.length >= MAX_DEPTH) {
+      truncated = true;
+      return 0;
+    }
+
+    const parentId = callStack.length ? callStack[callStack.length - 1] : null;
+    const isMain = fn.name === 'main';
+    const nodeId = `n_${++nodeSeq}`;
+    const argLabel = args.map(a => String(a)).join(',');
+    const label = `${fn.name}(${argLabel})`;
+    const depth = callStack.length;
+
+    treeNodes.push({
+      id: nodeId,
+      label,
+      sublabel: isMain ? 'Bắt đầu' : `d=${depth}`,
+      depth,
+      isLeaf: false
+    });
+    if (parentId) {
+      treeEdges.push({
+        from: parentId,
+        to: nodeId,
+        label: args.length ? `${fn.params[0]?.name || ''}=${args[0]}` : ''
+      });
+    }
+
+    visitedNodes.add(nodeId);
+    callStack.push(nodeId);
+
+    const fnScope = new Map();
+    const localChips = [];
+    fn.params.forEach((p, idx) => {
+      const val = args[idx] ?? 0;
+      fnScope.set(p.name, val);
+      localChips.push({ name: p.name, value: val });
+    });
+
+    const scopes = [globalEnv, fnScope];
+    pushStep(
+      fn.line,
+      `Gọi hàm ${label}`,
+      parentId
+        ? `Đi sâu từ node cha xuống tầng <strong>${depth + 1}</strong> với tham số <code>${label}</code>.`
+        : `Khởi chạy chương trình từ hàm <code>main()</code>.`,
+      {
+        activeNode: nodeId,
+        activeEdge: parentId ? { from: parentId, to: nodeId } : null,
+        locals: localChips,
+        hint: `depth = ${depth}`
+      }
+    );
+
+    let retVal = 0;
+    try {
+      execStmt(fn.body, scopes);
+    } catch (sig) {
+      if (sig instanceof ReturnSignal) {
+        retVal = sig.value ?? 0;
+      } else {
+        throw sig;
+      }
+    }
+
+    callStack.pop();
+    if (parentId) {
+      pushStep(
+        callLine || fn.line,
+        `Quay lui (Return) từ ${label}`,
+        `Hàm <code>${label}</code> kết thúc${retVal !== undefined ? ` (trả về <code>${retVal}</code>)` : ''} và quay về node cha.`,
+        {
+          activeNode: parentId,
+          returnArrow: { from: nodeId, to: parentId, label: retVal !== 0 ? `ret ${retVal}` : 'return' },
+          hint: `quay về tầng ${depth}`
+        }
+      );
+    }
+    return retVal;
+  }
+
+  // Initialize globals
+  for (const g of program.globals) {
+    execVarDecl(g, [globalEnv], globalEnv);
+  }
+
+  // Run main
+  callFunction(fnMap.get('main'), [], fnMap.get('main').line);
+
+  if (currentLineOut.trim()) {
+    output.push(currentLineOut.trim());
+    pushStep(fnMap.get('main').line, 'Kết thúc chương trình', `Hoàn tất mô phỏng. Tổng cộng ${output.length} kết quả in ra.`);
+  }
+
+  const maxDepth = treeNodes.reduce((m, n) => Math.max(m, n.depth), 0);
+  const depthLabels = Array.from({ length: maxDepth + 1 }, (_, i) =>
+    i === 0 ? 'main()' : `tầng ${i}${i === maxDepth ? ' (Đáy)' : ''}`
+  );
+
+  return {
+    codeLines: rawLines,
+    tree: { nodes: treeNodes, edges: treeEdges, depthLabels, maxDepth },
+    steps,
+    output,
+    truncated,
+    nodeCount: treeNodes.length
+  };
+}
