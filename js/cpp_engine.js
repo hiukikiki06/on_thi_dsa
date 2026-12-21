@@ -150,12 +150,13 @@ function tokenize(code) {
 }
 
 const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'll', 'std']);
-const KEYWORDS = new Set(['if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false']);
+const KEYWORDS = new Set(['if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false', 'NULL', 'nullptr', 'struct', 'new', 'this']);
 
 class Parser {
   constructor(tokens) {
     this.tokens = tokens;
     this.pos = 0;
+    this.structNames = new Set();
   }
   peek(off = 0) { return this.tokens[this.pos + off] || null; }
   next() { return this.tokens[this.pos++] || null; }
@@ -178,7 +179,7 @@ class Parser {
   isTypeStart(off = 0) {
     const t = this.peek(off);
     if (!t || t.type !== 'IDENT') return false;
-    return TYPE_STARTS.has(t.value);
+    return TYPE_STARTS.has(t.value) || this.structNames.has(t.value);
   }
 
   parseType() {
@@ -203,22 +204,30 @@ class Parser {
           else if (x.value === '>') depth--;
           if (depth > 0) inner += x.value;
         }
+        while (this.match('*') || this.match('&')) {}
         return { kind: base, inner };
       }
     }
-    // Reference &
+    let isPtr = false;
+    while (this.match('*')) isPtr = true;
     this.match('&');
-    return { kind: 'scalar', base };
+    return { kind: 'scalar', base, isPtr };
   }
 
   parseProgram() {
+    const structs = [];
     const globals = [];
     const functions = [];
     while (this.peek()) {
       if (this.is(';')) { this.next(); continue; }
+      if (this.is('struct')) {
+        structs.push(this.parseStruct());
+        continue;
+      }
       const savePos = this.pos;
       if (this.isTypeStart()) {
         const type = this.parseType();
+        while (this.match('*') || this.match('&')) {}
         const nameTok = this.peek();
         if (nameTok && nameTok.type === 'IDENT' && this.is('(', 1)) {
           const fn = this.parseFunction(type);
@@ -231,7 +240,69 @@ class Parser {
         throw new Error(`Không hiểu khai báo ở dòng ${this.peek().line}: '${this.peek().value}'`);
       }
     }
-    return { globals, functions };
+    return { structs, globals, functions };
+  }
+
+  parseStruct() {
+    const startTok = this.next(); // consume 'struct'
+    const nameTok = this.next();
+    if (!nameTok || nameTok.type !== 'IDENT') {
+      throw new Error(`Thiếu tên struct ở dòng ${startTok.line}.`);
+    }
+    const name = nameTok.value;
+    this.structNames.add(name);
+    this.expect('{');
+
+    const fields = [];
+    const ctors = [];
+    const methods = [];
+
+    while (!this.is('}') && this.peek()) {
+      if (this.is(';')) { this.next(); continue; }
+      if ((this.is('public') || this.is('private') || this.is('protected')) && this.is(':', 1)) {
+        this.next(); this.next(); continue;
+      }
+      // Constructor: Name(...) { ... }
+      if (this.is(name) && this.is('(', 1)) {
+        this.next();
+        this.expect('(');
+        const params = [];
+        while (!this.is(')') && this.peek()) {
+          const pType = this.parseType();
+          while (this.match('*') || this.match('&')) {}
+          const pName = this.next();
+          params.push({ type: pType, name: pName.value });
+          this.match(',');
+        }
+        this.expect(')');
+        // Skip optional initializer list : a(a), b(b)
+        if (this.match(':')) {
+          while (!this.is('{') && this.peek()) this.next();
+        }
+        const body = this.parseBlock();
+        ctors.push({ params, body, line: nameTok.line });
+        continue;
+      }
+      // Member method or field
+      const savePos = this.pos;
+      if (this.isTypeStart()) {
+        const mType = this.parseType();
+        while (this.match('*') || this.match('&')) {}
+        const mName = this.peek();
+        if (mName && mName.type === 'IDENT' && this.is('(', 1)) {
+          methods.push(this.parseFunction(mType));
+          continue;
+        }
+        this.pos = savePos;
+        const decl = this.parseVarDecl();
+        fields.push(decl);
+      } else {
+        this.next();
+      }
+    }
+    this.expect('}');
+    this.match(';');
+    return { name, fields, ctors, methods, line: startTok.line };
   }
 
   parseFunction(retType) {
@@ -240,7 +311,7 @@ class Parser {
     const params = [];
     while (!this.is(')') && this.peek()) {
       const pType = this.parseType();
-      this.match('&');
+      while (this.match('*') || this.match('&')) {}
       const pName = this.next();
       params.push({ type: pType, name: pName.value });
       this.match(',');
@@ -266,6 +337,8 @@ class Parser {
     const type = this.parseType();
     const decls = [];
     do {
+      let declIsPtr = type.isPtr || false;
+      while (this.match('*')) declIsPtr = true;
       this.match('&');
       const nameTok = this.next();
       if (!nameTok || nameTok.type !== 'IDENT') {
@@ -288,7 +361,7 @@ class Parser {
           init = this.parseExpr();
         }
       }
-      decls.push({ name: nameTok.value, dims, init, line: nameTok.line });
+      decls.push({ name: nameTok.value, dims, init, isPtr: declIsPtr, line: nameTok.line });
     } while (this.match(','));
     if (consumeSemi) this.expect(';');
     return { kind: 'vardecl', type, decls, line };
@@ -482,7 +555,7 @@ class Parser {
         const idx = this.parseExpr();
         this.expect(']');
         expr = { kind: 'index', target: expr, index: idx };
-      } else if (this.match('.')) {
+      } else if (this.match('.') || this.match('->')) {
         const mem = this.next();
         if (this.match('(')) {
           const args = [];
@@ -528,7 +601,20 @@ class Parser {
       this.next();
       if (t.value === 'true') return { kind: 'lit', value: 1 };
       if (t.value === 'false') return { kind: 'lit', value: 0 };
+      if (t.value === 'NULL' || t.value === 'nullptr') return { kind: 'lit', value: null };
       if (t.value === 'endl') return { kind: 'lit', value: '\n', isStr: true };
+      if (t.value === 'new') {
+        const typeTok = this.next();
+        const args = [];
+        if (this.match('(')) {
+          while (!this.is(')') && this.peek()) {
+            args.push(this.parseExpr());
+            this.match(',');
+          }
+          this.expect(')');
+        }
+        return { kind: 'new', typeName: typeTok.value, args, line: t.line };
+      }
       if (t.value === 'std' && this.match('::')) {
         const sub = this.next();
         if (sub.value === 'endl') return { kind: 'lit', value: '\n', isStr: true };
@@ -574,6 +660,16 @@ function cloneVal(v) {
   return v;
 }
 
+function formatVal(v) {
+  if (v === null || v === undefined) return 'NULL';
+  if (typeof v === 'object' && v.__struct) {
+    const key = ['d', 'val', 'data', 'key', 'x'].find(k => k in v);
+    if (key !== undefined) return `${v.__struct}(${v[key]})`;
+    return `${v.__struct}#${v.__id}`;
+  }
+  return String(v);
+}
+
 /**
  * Compile and trace C++ source code with given stdin text.
  */
@@ -584,10 +680,13 @@ export function runCppTrace(sourceCode, stdinText = '') {
   const parser = new Parser(tokens);
   const program = parser.parseProgram();
 
+  const structMap = new Map((program.structs || []).map(s => [s.name, s]));
   const fnMap = new Map(program.functions.map(f => [f.name, f]));
   if (!fnMap.has('main')) {
     throw new Error('Không tìm thấy hàm main() trong code C++.');
   }
+
+  let objSeq = 0;
 
   const stdinTokens = stdinText.trim() ? stdinText.trim().split(/\s+/) : [];
   let stdinIdx = 0;
@@ -617,11 +716,11 @@ export function runCppTrace(sourceCode, stdinText = '') {
           arrays.push({
             name: k,
             kind: varTypes.get(k) || 'array',
-            values: v.slice(0, cap).map(x => (typeof x === 'boolean' ? (x ? 1 : 0) : x))
+            values: v.slice(0, cap).map(x => (typeof x === 'boolean' ? (x ? 1 : 0) : formatVal(x)))
           });
         }
       } else {
-        vars.push({ name: k, value: v });
+        vars.push({ name: k, value: formatVal(v) });
       }
     }
     return { arrays, vars };
@@ -658,11 +757,51 @@ export function runCppTrace(sourceCode, stdinText = '') {
     return null;
   }
 
+  function instantiateStruct(name, args, scopes) {
+    const def = structMap.get(name);
+    if (!def) throw new Error(`Không tìm thấy struct '${name}'.`);
+    const obj = { __struct: name, __id: ++objSeq };
+    for (const fDecl of def.fields) {
+      for (const d of fDecl.decls) {
+        if (d.init) {
+          obj[d.name] = d.init.kind === 'initlist' ? evalInitList(d.init, scopes) : cloneVal(evalExpr(d.init, scopes));
+        } else if (d.isPtr) {
+          obj[d.name] = null;
+        } else {
+          obj[d.name] = makeDefault(fDecl.type, []);
+        }
+      }
+    }
+    const ctor = def.ctors.find(c => c.params.length === args.length);
+    if (ctor) {
+      const ctorScope = new Map();
+      ctorScope.set('this', obj);
+      ctor.params.forEach((p, idx) => ctorScope.set(p.name, args[idx] ?? 0));
+      try {
+        execStmt(ctor.body, [globalEnv, ctorScope]);
+      } catch (sig) {
+        if (!(sig instanceof ReturnSignal)) throw sig;
+      }
+    }
+    return obj;
+  }
+
   function readLValRef(expr, scopes) {
     if (expr.kind === 'var') {
       const env = getEnv(scopes, expr.name);
       if (!env) throw new Error(`Biến '${expr.name}' chưa được khai báo.`);
       return { get: () => env.get(expr.name), set: (v) => env.set(expr.name, v), name: expr.name };
+    }
+    if (expr.kind === 'member') {
+      const obj = evalExpr(expr.target, scopes);
+      if (!obj || typeof obj !== 'object') {
+        throw new Error(`Không thể truy cập thuộc tính '${expr.member}' của NULL.`);
+      }
+      return {
+        get: () => obj[expr.member],
+        set: (v) => { obj[expr.member] = v; },
+        name: `${formatVal(obj)}->${expr.member}`
+      };
     }
     if (expr.kind === 'index') {
       const baseRef = readLValRef(expr.target, scopes);
@@ -704,6 +843,17 @@ export function runCppTrace(sourceCode, stdinText = '') {
         if (!env) return 0;
         return env.get(expr.name);
       }
+      case 'member': {
+        const obj = evalExpr(expr.target, scopes);
+        if (!obj || typeof obj !== 'object') return null;
+        return obj[expr.member] ?? null;
+      }
+      case 'new': {
+        const args = expr.args.map(a => evalExpr(a, scopes));
+        const obj = instantiateStruct(expr.typeName, args, scopes);
+        pushStep(expr.line, `Tạo ${formatVal(obj)}`, `Cấp phát node mới <code>new ${expr.typeName}(${args.map(formatVal).join(', ')})</code>.`);
+        return obj;
+      }
       case 'index': {
         const arr = evalExpr(expr.target, scopes);
         const idx = Math.trunc(evalExpr(expr.index, scopes));
@@ -740,8 +890,8 @@ export function runCppTrace(sourceCode, stdinText = '') {
           case '*': return Number(l) * Number(r);
           case '/': return (Number.isInteger(l) && Number.isInteger(r) && r !== 0) ? Math.trunc(l / r) : (r === 0 ? 0 : l / r);
           case '%': return r === 0 ? 0 : Math.trunc(l) % Math.trunc(r);
-          case '==': return l == r ? 1 : 0;
-          case '!=': return l != r ? 1 : 0;
+          case '==': return (l === null || r === null) ? (l === r ? 1 : 0) : (l == r ? 1 : 0);
+          case '!=': return (l === null || r === null) ? (l !== r ? 1 : 0) : (l != r ? 1 : 0);
           case '<': return l < r ? 1 : 0;
           case '<=': return l <= r ? 1 : 0;
           case '>': return l > r ? 1 : 0;
@@ -773,7 +923,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
         const args = expr.args.map(a => evalExpr(a, scopes));
         if (m === 'push_back' || m === 'push') {
           if (Array.isArray(obj)) obj.push(args[0]);
-          pushStep(expr.line, `${objRef.name}.${m}(${args[0]})`, `Thêm phần tử <strong>${args[0]}</strong> vào <code>${objRef.name}</code>.`);
+          pushStep(expr.line, `${objRef.name}.${m}(${formatVal(args[0])})`, `Thêm phần tử <strong>${formatVal(args[0])}</strong> vào <code>${objRef.name}</code>.`);
           return 0;
         }
         if (m === 'pop_back') {
@@ -784,7 +934,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
           const k = varTypes.get(objRef.name);
           if (Array.isArray(obj)) {
             const removed = k === 'queue' ? obj.shift() : obj.pop();
-            pushStep(expr.line, `${objRef.name}.pop()`, `Lấy phần tử <strong>${removed}</strong> ra khỏi <code>${objRef.name}</code>.`);
+            pushStep(expr.line, `${objRef.name}.pop()`, `Lấy phần tử <strong>${formatVal(removed)}</strong> ra khỏi <code>${objRef.name}</code>.`);
           }
           return 0;
         }
@@ -826,6 +976,8 @@ export function runCppTrace(sourceCode, stdinText = '') {
       if (d.init) {
         if (d.init.kind === 'initlist') val = evalInitList(d.init, scopes);
         else val = cloneVal(evalExpr(d.init, scopes));
+      } else if (d.isPtr) {
+        val = null;
       } else {
         val = makeDefault(stmt.type, dims);
       }
@@ -971,7 +1123,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
     const parentId = callStack.length ? callStack[callStack.length - 1] : null;
     const isMain = fn.name === 'main';
     const nodeId = `n_${++nodeSeq}`;
-    const argLabel = args.map(a => String(a)).join(',');
+    const argLabel = args.map(a => formatVal(a)).join(',');
     const label = `${fn.name}(${argLabel})`;
     const depth = callStack.length;
 
@@ -986,7 +1138,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
       treeEdges.push({
         from: parentId,
         to: nodeId,
-        label: args.length ? `${fn.params[0]?.name || ''}=${args[0]}` : ''
+        label: args.length ? `${fn.params[0]?.name || ''}=${formatVal(args[0])}` : ''
       });
     }
 
@@ -996,9 +1148,9 @@ export function runCppTrace(sourceCode, stdinText = '') {
     const fnScope = new Map();
     const localChips = [];
     fn.params.forEach((p, idx) => {
-      const val = args[idx] ?? 0;
+      const val = args[idx] !== undefined ? args[idx] : 0;
       fnScope.set(p.name, val);
-      localChips.push({ name: p.name, value: val });
+      localChips.push({ name: p.name, value: formatVal(val) });
     });
 
     const scopes = [globalEnv, fnScope];
