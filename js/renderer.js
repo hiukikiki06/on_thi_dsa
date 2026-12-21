@@ -59,7 +59,24 @@ function createDefs(svg) {
 }
 
 /**
- * Clean leaf-slot tree layout so nodes never overlap horizontally.
+ * Compute exact rendered bounding box for a node so long labels never overflow.
+ */
+function getNodeMetrics(n, options = {}) {
+  const label = n.label || '';
+  if (n.isLeaf && options.leafAsPill !== false) {
+    const w = Math.max(label.length * 8.4 + 26, 58);
+    return { shape: 'pill', w, h: 34, r: 0 };
+  }
+  if (label.length > 7) {
+    const w = Math.max(label.length * 7.6 + 26, 78);
+    return { shape: 'capsule', w, h: 34, r: 0 };
+  }
+  const r = label.length > 5 ? 26 : 23;
+  return { shape: 'circle', w: r * 2, h: r * 2, r };
+}
+
+/**
+ * Width-aware recursive subtree layout so sibling nodes of any width NEVER overlap.
  */
 function layoutTree(nodes, edges, opts = {}) {
   const nodeMap = new Map(nodes.map(n => [n.id, n]));
@@ -73,55 +90,72 @@ function layoutTree(nodes, edges, opts = {}) {
     }
   }
 
-  let root = nodes.find(n => !hasParent.has(n.id));
-  if (!root) return { pos: new Map(), width: 800, height: 420, maxDepth: 0 };
+  const root = nodes.find(n => !hasParent.has(n.id));
+  if (!root) return { pos: new Map(), metrics: new Map(), childrenMap, width: 800, height: 420, maxDepth: 0 };
 
-  const xSpacing = opts.xSpacing || 92;
-  const ySpacing = opts.ySpacing || 100;
-  const padLeft = opts.padLeft || 112;
-  const padRight = opts.padRight || 50;
+  const metrics = new Map(nodes.map(n => [n.id, getNodeMetrics(n, opts)]));
+  const gap = opts.siblingGap ?? (nodes.length > 20 ? 22 : 28);
+  const ySpacing = opts.ySpacing || 112;
+  const padLeft = opts.padLeft || 118;
+  const padRight = opts.padRight || 52;
   const padTop = opts.padTop || 56;
-  const padBottom = opts.padBottom || 64;
+  const padBottom = opts.padBottom || 68;
 
-  let nextLeaf = 0;
-  const rawX = new Map();
+  const subWidth = new Map();
   const depthMap = new Map();
   let maxDepth = 0;
 
-  function assign(id, depth) {
+  function measure(id, depth) {
     depthMap.set(id, depth);
     if (depth > maxDepth) maxDepth = depth;
+    const m = metrics.get(id);
     const ch = childrenMap.get(id) || [];
     if (ch.length === 0) {
-      rawX.set(id, nextLeaf++);
-      return rawX.get(id);
+      subWidth.set(id, m.w);
+      return m.w;
     }
-    const xs = ch.map(c => assign(c, depth + 1));
-    const mid = (xs[0] + xs[xs.length - 1]) / 2;
-    rawX.set(id, mid);
-    return mid;
-  }
-
-  assign(root.id, 0);
-
-  const leafCount = Math.max(nextLeaf, 1);
-  const innerWidth = Math.max((leafCount - 1) * xSpacing, 420);
-  const width = padLeft + innerWidth + padRight;
-  const height = Math.max(padTop + maxDepth * ySpacing + padBottom, 410);
-
-  const scaleX = leafCount > 1 ? innerWidth / (leafCount - 1) : 1;
-  const pos = new Map();
-  for (const n of nodes) {
-    const rx = rawX.get(n.id) ?? 0;
-    const d = depthMap.get(n.id) ?? (n.depth ?? 0);
-    pos.set(n.id, {
-      x: leafCount === 1 ? padLeft + innerWidth / 2 : padLeft + rx * scaleX,
-      y: padTop + d * ySpacing,
-      depth: d
+    let total = 0;
+    ch.forEach((c, i) => {
+      total += measure(c, depth + 1);
+      if (i > 0) total += gap;
     });
+    const w = Math.max(m.w, total);
+    subWidth.set(id, w);
+    return w;
   }
 
-  return { pos, width, height, maxDepth, padLeft, padRight, padTop, ySpacing };
+  const totalTreeW = measure(root.id, 0);
+  const pos = new Map();
+
+  function place(id, leftX) {
+    const sw = subWidth.get(id);
+    const d = depthMap.get(id);
+    const ch = childrenMap.get(id) || [];
+    if (ch.length === 0) {
+      pos.set(id, { x: leftX + sw / 2, y: padTop + d * ySpacing, depth: d });
+      return;
+    }
+    let childTotal = 0;
+    ch.forEach((c, i) => {
+      childTotal += subWidth.get(c);
+      if (i > 0) childTotal += gap;
+    });
+    let curX = leftX + (sw - childTotal) / 2;
+    const centers = [];
+    for (const c of ch) {
+      place(c, curX);
+      centers.push(pos.get(c).x);
+      curX += subWidth.get(c) + gap;
+    }
+    const midX = (centers[0] + centers[centers.length - 1]) / 2;
+    pos.set(id, { x: midX, y: padTop + d * ySpacing, depth: d });
+  }
+
+  place(root.id, padLeft);
+
+  const width = Math.max(padLeft + totalTreeW + padRight, 620);
+  const height = Math.max(padTop + maxDepth * ySpacing + padBottom, 410);
+  return { pos, metrics, childrenMap, width, height, maxDepth, padLeft, padRight, padTop, ySpacing };
 }
 
 export function renderTree(svg, treeData, step, options = {}) {
@@ -136,13 +170,14 @@ export function renderTree(svg, treeData, step, options = {}) {
       fill: '#64748b', 'font-family': 'Inter, sans-serif', 'font-size': '14'
     }, svg);
     t.textContent = 'Chưa có dữ liệu cây để hiển thị.';
-    return;
+    return { width: 800, height: 400, activePos: null };
   }
 
-  const maxChildren = nodes.length > 26 ? 78 : nodes.length > 16 ? 88 : 104;
+  const maxDepth = treeData.maxDepth ?? 0;
+  const hasLongLabels = nodes.some(n => (n.label || '').length > 7);
   const layout = layoutTree(nodes, edges, {
-    xSpacing: options.xSpacing || maxChildren,
-    ySpacing: options.ySpacing || (treeData.maxDepth >= 5 ? 86 : 104)
+    ...options,
+    ySpacing: options.ySpacing || (maxDepth >= 5 ? 92 : hasLongLabels ? 118 : 104)
   });
 
   svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
@@ -160,7 +195,7 @@ export function renderTree(svg, treeData, step, options = {}) {
   for (let d = 0; d <= layout.maxDepth; d++) {
     const y = layout.padTop + d * layout.ySpacing;
     el('line', {
-      x1: 80, y1: y, x2: layout.width - 24, y2: y,
+      x1: 92, y1: y, x2: layout.width - 24, y2: y,
       stroke: 'rgba(120, 150, 195, 0.14)',
       'stroke-width': 1,
       'stroke-dasharray': '4 5'
@@ -173,12 +208,23 @@ export function renderTree(svg, treeData, step, options = {}) {
     t.textContent = lblText;
   }
 
-  // 2. Tree edges + pill labels
+  // Group edges by parent to stagger pill labels nicely when branching wide
+  const edgeIndexByParent = new Map();
+  const edgeCountByParent = new Map();
+  for (const e of edges) {
+    edgeCountByParent.set(e.from, (edgeCountByParent.get(e.from) || 0) + 1);
+  }
+
+  // 2. Tree edges + smart non-overlapping pill labels
   const edgesG = el('g', { class: 'tree-edges' }, svg);
   for (const e of edges) {
     const p1 = layout.pos.get(e.from);
     const p2 = layout.pos.get(e.to);
     if (!p1 || !p2) continue;
+
+    const idx = edgeIndexByParent.get(e.from) || 0;
+    edgeIndexByParent.set(e.from, idx + 1);
+    const siblingCount = edgeCountByParent.get(e.from) || 1;
 
     const isEdgeActive = activeEdge && activeEdge.from === e.from && activeEdge.to === e.to;
     const isEdgeVisited = visitedSet.has(e.from) && visitedSet.has(e.to);
@@ -191,20 +237,28 @@ export function renderTree(svg, treeData, step, options = {}) {
     }, edgesG);
 
     if (e.label) {
-      const mx = p1.x + (p2.x - p1.x) * 0.48;
-      const my = p1.y + (p2.y - p1.y) * 0.48;
-      const w = Math.max(e.label.length * 7 + 14, 42);
+      // Stagger pills along the edge when a parent has 3+ children so they never collide
+      const tPos = siblingCount >= 4
+        ? 0.46 + (idx % 3) * 0.14
+        : siblingCount === 3
+          ? 0.48 + (idx % 2) * 0.11
+          : 0.52;
+      const mx = p1.x + (p2.x - p1.x) * tPos;
+      const my = p1.y + (p2.y - p1.y) * tPos;
+      const shortLbl = e.label.length > 14 ? e.label.slice(0, 13) + '…' : e.label;
+      const w = Math.max(shortLbl.length * 6.8 + 14, 38);
       el('rect', {
-        x: mx - w / 2, y: my - 10, width: w, height: 20, rx: 5,
+        x: mx - w / 2, y: my - 9.5, width: w, height: 19, rx: 5,
         fill: isEdgeActive ? '#0c2b4a' : '#0f1a2e',
-        stroke: isEdgeActive ? '#38bdf8' : 'rgba(100, 130, 175, 0.32)',
+        stroke: isEdgeActive ? '#38bdf8' : 'rgba(100, 130, 175, 0.3)',
         'stroke-width': 1
       }, edgesG);
       const lt = el('text', {
-        x: mx, y: my + 4, 'text-anchor': 'middle', class: 'svg-edge-pill-text',
-        fill: isEdgeActive ? '#bae6fd' : '#a5bcdc'
+        x: mx, y: my + 3.8, 'text-anchor': 'middle', class: 'svg-edge-pill-text',
+        fill: isEdgeActive ? '#bae6fd' : '#a5bcdc',
+        'font-size': '10.5'
       }, edgesG);
-      lt.textContent = e.label;
+      lt.textContent = shortLbl;
     }
   }
 
@@ -215,11 +269,12 @@ export function renderTree(svg, treeData, step, options = {}) {
     if (pFrom && pTo) {
       const dx = pFrom.x - pTo.x;
       const curveSign = dx >= 0 ? 1 : -1;
-      const cx = (pFrom.x + pTo.x) / 2 + curveSign * 56;
+      const mTo = layout.metrics.get(returnArrow.to);
+      const cx = (pFrom.x + pTo.x) / 2 + curveSign * 52;
       const cy = (pFrom.y + pTo.y) / 2 + 8;
 
       el('path', {
-        d: `M ${pFrom.x + curveSign * 14} ${pFrom.y - 10} Q ${cx} ${cy} ${pTo.x + curveSign * 26} ${pTo.y + 8}`,
+        d: `M ${pFrom.x + curveSign * 14} ${pFrom.y - 16} Q ${cx} ${cy} ${pTo.x + curveSign * ((mTo?.w || 46) / 2 + 4)} ${pTo.y + 8}`,
         fill: 'none',
         stroke: '#facc15',
         'stroke-width': 2.4,
@@ -237,11 +292,12 @@ export function renderTree(svg, treeData, step, options = {}) {
     }
   }
 
-  // 4. Nodes
+  // 4. Nodes (circle, green leaf pill, or width-fitted capsule for long labels)
   const nodesG = el('g', { class: 'tree-nodes' }, svg);
   for (const n of nodes) {
     const p = layout.pos.get(n.id);
-    if (!p) continue;
+    const m = layout.metrics.get(n.id);
+    if (!p || !m) continue;
 
     const isActive = n.id === activeId;
     const isLeafDone = leafDoneSet.has(n.id) || (n.isLeaf && isActive);
@@ -250,28 +306,58 @@ export function renderTree(svg, treeData, step, options = {}) {
 
     const g = el('g', { transform: `translate(${p.x}, ${p.y})` }, nodesG);
 
-    if (n.isLeaf && options.leafAsPill !== false) {
-      const pw = Math.max((n.label || '').length * 9 + 26, 58);
-      const ph = 34;
-      const fill = isLeafDone
-        ? (isActive ? 'url(#gradLeaf)' : '#14532d')
-        : '#111d33';
-      const stroke = isLeafDone ? '#22c55e' : (isActive ? '#38bdf8' : '#2c4268');
+    if (m.shape === 'pill' || m.shape === 'capsule') {
+      const rx = m.shape === 'capsule' ? 17 : 9;
+      let fill = '#111d33';
+      let stroke = '#2c4268';
+      let textFill = '#94a3b8';
+
+      if (m.shape === 'pill' && isLeafDone) {
+        fill = isActive ? 'url(#gradLeaf)' : '#14532d';
+        stroke = '#22c55e';
+        textFill = '#ecfdf5';
+      } else if (isActive) {
+        fill = isMemo ? 'url(#gradMemo)' : 'url(#gradActive)';
+        stroke = isMemo ? '#c4b5fd' : '#7dd3fc';
+        textFill = '#ffffff';
+      } else if (isMemo) {
+        fill = '#2e1065';
+        stroke = '#a78bfa';
+        textFill = '#ede9fe';
+      } else if (isLeafDone) {
+        fill = '#14532d';
+        stroke = '#22c55e';
+        textFill = '#dcfce7';
+      } else if (isVisited) {
+        fill = '#152541';
+        stroke = '#4f74a8';
+        textFill = '#dbeafe';
+      }
+
+      if (isActive) {
+        el('rect', {
+          x: -m.w / 2 - 5, y: -m.h / 2 - 5, width: m.w + 10, height: m.h + 10, rx: rx + 4,
+          fill: isLeafDone ? 'rgba(34, 197, 94, 0.14)' : 'rgba(56, 189, 248, 0.16)',
+          stroke: isLeafDone ? 'rgba(34, 197, 94, 0.45)' : 'rgba(56, 189, 248, 0.45)',
+          'stroke-width': 1.4
+        }, g);
+      }
 
       el('rect', {
-        x: -pw / 2, y: -ph / 2, width: pw, height: ph, rx: 9,
+        x: -m.w / 2, y: -m.h / 2, width: m.w, height: m.h, rx,
         fill, stroke,
         'stroke-width': isActive ? 2.5 : 1.5,
         filter: isActive ? (isLeafDone ? 'url(#glowGreen)' : 'url(#glowCyan)') : undefined
       }, g);
 
       const txt = el('text', {
-        x: 0, y: 5, 'text-anchor': 'middle', class: 'svg-node-text',
-        fill: isLeafDone ? '#ecfdf5' : '#94a3b8'
+        x: 0, y: 4.5, 'text-anchor': 'middle', class: 'svg-node-text',
+        fill: textFill,
+        'font-size': m.shape === 'capsule' ? '12' : '13'
       }, g);
       txt.textContent = n.label;
     } else {
-      const r = n.label && n.label.length > 6 ? 27 : 23;
+      const r = m.r;
       if (isActive) {
         el('circle', {
           cx: 0, cy: 0, r: r + 7,
@@ -307,19 +393,25 @@ export function renderTree(svg, treeData, step, options = {}) {
       const txt = el('text', {
         x: 0, y: 4.5, 'text-anchor': 'middle', class: 'svg-node-text',
         fill: isActive ? '#ffffff' : isVisited ? '#dbeafe' : '#8ea3c4',
-        'font-size': n.label && n.label.length > 7 ? '10.5' : '12.5'
+        'font-size': '12.5'
       }, g);
       txt.textContent = n.label;
     }
 
     if (n.sublabel) {
       const st = el('text', {
-        x: 0, y: (n.isLeaf ? 30 : 37), 'text-anchor': 'middle', class: 'svg-node-sub',
+        x: 0, y: m.h / 2 + 14, 'text-anchor': 'middle', class: 'svg-node-sub',
         fill: isActive ? '#7dd3fc' : '#64748b'
       }, g);
       st.textContent = n.sublabel;
     }
   }
+
+  return {
+    width: layout.width,
+    height: layout.height,
+    activePos: activeId ? (layout.pos.get(activeId) || null) : null
+  };
 }
 
 /**

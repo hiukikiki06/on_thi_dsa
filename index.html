@@ -46,17 +46,27 @@
     <!-- Main Workspace Grid -->
     <main class="workspace">
       <!-- Left Visualization Panel -->
-      <section class="viz-panel card">
+      <section class="viz-panel card" id="vizPanel">
         <div class="viz-header">
           <span class="viz-label-left" id="vizLabelLeft">Chiều sâu hàm gọi <code>dfs(i)</code></span>
           <div class="viz-header-right">
             <span class="viz-label-right" id="vizLabelRight">Cận vòng lặp: <code>j ∈ [a[i-1]+1 .. n-k+i]</code></span>
-            <button id="btnFitView" class="btn-ghost btn-xs" title="Căn giữa sơ đồ">⟲ Căn giữa</button>
           </div>
         </div>
 
         <!-- Built-in SVG Canvas -->
         <div class="viz-canvas-wrap" id="vizCanvasWrap">
+          <!-- Floating Zoom & Pan Toolbar -->
+          <div class="zoom-toolbar" id="zoomToolbar">
+            <button id="btnZoomOut" class="zoom-btn" title="Thu nhỏ (-)">−</button>
+            <span id="zoomLabel" class="zoom-label">100%</span>
+            <button id="btnZoomIn" class="zoom-btn" title="Phóng to (+)">+</button>
+            <span class="zoom-sep"></span>
+            <button id="btnFitView" class="zoom-btn zoom-btn-text" title="Vừa khung nhìn (F)">⊡ Vừa khung</button>
+            <button id="btnAutoFollow" class="zoom-btn zoom-btn-text active" title="Tự động cuộn theo node đang xét">🎯 Theo node</button>
+            <button id="btnExpandViz" class="zoom-btn zoom-btn-text" title="Phóng rộng vùng mô phỏng (Esc để thoát)">⛶ Mở rộng</button>
+          </div>
+
           <svg id="vizSvg" xmlns="http://www.w3.org/2000/svg"></svg>
           <!-- Secondary Overlay Container for DP table / Stack bars / Aux info -->
           <div id="vizAuxOverlay" class="viz-aux-overlay hidden"></div>

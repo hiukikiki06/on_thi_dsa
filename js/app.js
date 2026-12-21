@@ -9,7 +9,11 @@ const state = {
   sim: null,
   stepIdx: 0,
   timer: null,
-  speedMs: 900
+  speedMs: 900,
+  zoom: 1,
+  autoFollow: true,
+  baseSvgW: 800,
+  baseSvgH: 420
 };
 
 // DOM refs
@@ -23,7 +27,14 @@ const els = {
   algoSelect: $('algoSelect'),
   paramInputs: $('paramInputs'),
   btnApplyParams: $('btnApplyParams'),
+  vizPanel: $('vizPanel'),
+  vizCanvasWrap: $('vizCanvasWrap'),
+  btnZoomIn: $('btnZoomIn'),
+  btnZoomOut: $('btnZoomOut'),
+  zoomLabel: $('zoomLabel'),
   btnFitView: $('btnFitView'),
+  btnAutoFollow: $('btnAutoFollow'),
+  btnExpandViz: $('btnExpandViz'),
   vizSvg: $('vizSvg'),
   vizAuxOverlay: $('vizAuxOverlay'),
   cppDrawer: $('cppEditorDrawer'),
@@ -181,7 +192,7 @@ function buildCurrentAlgo() {
   state.sim = algo.build(params);
   state.stepIdx = 0;
   applySimHeader();
-  renderCurrentStep();
+  renderCurrentStep(true);
 }
 
 function applySimHeader() {
@@ -277,22 +288,74 @@ function renderOutput(outList) {
     .join('');
 }
 
-function renderCurrentStep() {
+function applyZoom(newZoom, focusPos = null) {
+  state.zoom = Math.max(0.3, Math.min(2.6, Number(newZoom.toFixed(2))));
+  els.vizSvg.style.width = `${Math.round(state.baseSvgW * state.zoom)}px`;
+  els.vizSvg.style.height = `${Math.round(state.baseSvgH * state.zoom)}px`;
+  els.zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
+
+  if (focusPos) {
+    centerOnPoint(focusPos.x, focusPos.y);
+  }
+}
+
+function centerOnPoint(svgX, svgY) {
+  const wrap = els.vizCanvasWrap;
+  const targetLeft = svgX * state.zoom - wrap.clientWidth / 2;
+  const targetTop = svgY * state.zoom - wrap.clientHeight / 2;
+  wrap.scrollTo({
+    left: Math.max(0, targetLeft),
+    top: Math.max(0, targetTop),
+    behavior: 'smooth'
+  });
+}
+
+function fitTreeToView() {
+  const wrap = els.vizCanvasWrap;
+  const cw = Math.max(wrap.clientWidth - 16, 320);
+  const ch = Math.max(wrap.clientHeight - 16, 320);
+  const scaleX = cw / state.baseSvgW;
+  const scaleY = ch / state.baseSvgH;
+  const fit = Math.min(scaleX, scaleY, 1.15);
+  applyZoom(Math.max(0.35, fit));
+  wrap.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+}
+
+function renderCurrentStep(forceFit = false) {
   if (!state.sim || !state.sim.steps.length) return;
   const idx = Math.max(0, Math.min(state.stepIdx, state.sim.steps.length - 1));
   state.stepIdx = idx;
   const step = state.sim.steps[idx];
 
+  let activePos = null;
   // Update main SVG
   if (state.sim.mode === 'graph_tree') {
     renderGraphAndTree(els.vizSvg, state.sim.graphData, step);
     renderAuxDPTable(els.vizAuxOverlay, null);
+    state.baseSvgW = 920;
+    state.baseSvgH = 430;
   } else if (state.sim.mode === 'stack') {
     renderStackView(els.vizSvg, state.sim.stackData, step);
     renderAuxDPTable(els.vizAuxOverlay, null);
+    state.baseSvgW = 860;
+    state.baseSvgH = 420;
   } else {
-    renderTree(els.vizSvg, state.sim.tree, step, state.sim.treeOptions || {});
+    const info = renderTree(els.vizSvg, state.sim.tree, step, state.sim.treeOptions || {});
     renderAuxDPTable(els.vizAuxOverlay, step.dpTable || null);
+    if (info) {
+      state.baseSvgW = info.width;
+      state.baseSvgH = info.height;
+      activePos = info.activePos;
+    }
+  }
+
+  if (forceFit) {
+    fitTreeToView();
+  } else {
+    applyZoom(state.zoom);
+    if (state.autoFollow && activePos && state.baseSvgW * state.zoom > els.vizCanvasWrap.clientWidth + 40) {
+      centerOnPoint(activePos.x, activePos.y);
+    }
   }
 
   // Update right panel
@@ -339,7 +402,7 @@ function executeCustomCpp() {
     };
     state.stepIdx = 0;
     applySimHeader();
-    renderCurrentStep();
+    renderCurrentStep(true);
     els.cppStatusBox.className = 'cpp-status ok';
     els.cppStatusBox.textContent = res.truncated
       ? `Đã tạo ${res.steps.length} bước (${res.nodeCount} node) — đã giới hạn tự động để trình duyệt chạy mượt.`
@@ -365,9 +428,52 @@ els.algoSelect.addEventListener('change', () => {
 
 els.btnApplyParams.addEventListener('click', buildCurrentAlgo);
 
-els.btnFitView.addEventListener('click', () => {
-  const wrap = els.vizSvg.parentElement;
-  if (wrap) { wrap.scrollLeft = 0; wrap.scrollTop = 0; }
+els.btnZoomIn.addEventListener('click', () => applyZoom(state.zoom + 0.18));
+els.btnZoomOut.addEventListener('click', () => applyZoom(state.zoom - 0.18));
+els.btnFitView.addEventListener('click', fitTreeToView);
+
+els.btnAutoFollow.addEventListener('click', () => {
+  state.autoFollow = !state.autoFollow;
+  els.btnAutoFollow.classList.toggle('active', state.autoFollow);
+});
+
+els.btnExpandViz.addEventListener('click', () => {
+  const expanded = els.vizPanel.classList.toggle('expanded');
+  els.btnExpandViz.textContent = expanded ? '✕ Thu gọn' : '⛶ Mở rộng';
+  els.btnExpandViz.classList.toggle('active', expanded);
+  setTimeout(fitTreeToView, 60);
+});
+
+// Mouse wheel zoom (Ctrl/Meta + wheel zooms; normal scroll scrolls cleanly)
+els.vizCanvasWrap.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.14 : -0.14;
+    applyZoom(state.zoom + delta);
+  }
+}, { passive: false });
+
+// Click-and-drag panning on canvas
+let dragState = null;
+els.vizCanvasWrap.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.zoom-toolbar') || e.target.closest('.viz-aux-overlay')) return;
+  dragState = {
+    x: e.clientX,
+    y: e.clientY,
+    left: els.vizCanvasWrap.scrollLeft,
+    top: els.vizCanvasWrap.scrollTop
+  };
+  els.vizCanvasWrap.classList.add('dragging');
+});
+window.addEventListener('mousemove', (e) => {
+  if (!dragState) return;
+  els.vizCanvasWrap.scrollLeft = dragState.left - (e.clientX - dragState.x);
+  els.vizCanvasWrap.scrollTop = dragState.top - (e.clientY - dragState.y);
+});
+window.addEventListener('mouseup', () => {
+  if (!dragState) return;
+  dragState = null;
+  els.vizCanvasWrap.classList.remove('dragging');
 });
 
 els.langSwitch.addEventListener('click', (e) => {
@@ -420,6 +526,15 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') { stopPlayback(); if (state.sim && state.stepIdx < state.sim.steps.length - 1) { state.stepIdx++; renderCurrentStep(); } }
   else if (e.key === 'ArrowLeft') { stopPlayback(); if (state.stepIdx > 0) { state.stepIdx--; renderCurrentStep(); } }
   else if (e.key === 'r' || e.key === 'R') { stopPlayback(); state.stepIdx = 0; renderCurrentStep(); }
+  else if (e.key === '+' || e.key === '=') { applyZoom(state.zoom + 0.18); }
+  else if (e.key === '-') { applyZoom(state.zoom - 0.18); }
+  else if (e.key === 'f' || e.key === 'F') { fitTreeToView(); }
+  else if (e.key === 'Escape' && els.vizPanel.classList.contains('expanded')) {
+    els.vizPanel.classList.remove('expanded');
+    els.btnExpandViz.textContent = '⛶ Mở rộng';
+    els.btnExpandViz.classList.remove('active');
+    setTimeout(fitTreeToView, 60);
+  }
 });
 
 // Boot on Sinh Tổ Hợp C(4, 3)
