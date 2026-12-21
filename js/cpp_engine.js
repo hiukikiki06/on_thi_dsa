@@ -149,7 +149,7 @@ function tokenize(code) {
   return tokens;
 }
 
-const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'll', 'std']);
+const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'map', 'unordered_map', 'll', 'std']);
 const KEYWORDS = new Set(['if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false', 'NULL', 'nullptr', 'struct', 'new', 'this']);
 
 class Parser {
@@ -194,7 +194,7 @@ class Parser {
     if (!t) throw new Error('Thiếu kiểu dữ liệu.');
     base = t.value;
     if (base === 'long' && this.is('long')) { this.next(); base = 'long long'; }
-    if (base === 'vector' || base === 'stack' || base === 'queue') {
+    if (base === 'vector' || base === 'stack' || base === 'queue' || base === 'map' || base === 'unordered_map') {
       if (this.match('<')) {
         let depth = 1;
         let inner = '';
@@ -651,11 +651,13 @@ function makeDefault(type, dims = []) {
   if (type.kind === 'vector') return [];
   if (type.kind === 'stack') return [];
   if (type.kind === 'queue') return [];
+  if (type.kind === 'map' || type.kind === 'unordered_map') return new Map();
   if (type.base === 'string') return '';
   return 0;
 }
 
 function cloneVal(v) {
+  if (v instanceof Map) return new Map(v);
   if (Array.isArray(v)) return v.map(cloneVal);
   return v;
 }
@@ -709,7 +711,10 @@ export function runCppTrace(sourceCode, stdinText = '') {
     const arrays = [];
     const vars = [];
     for (const [k, v] of globalEnv.entries()) {
-      if (Array.isArray(v)) {
+      if (v instanceof Map) {
+        const entries = Array.from(v.entries()).slice(0, 10).map(([mk, mv]) => `${formatVal(mk)}:${formatVal(mv)}`);
+        arrays.push({ name: k, kind: 'map', values: entries });
+      } else if (Array.isArray(v)) {
         // show compact slice of 1D arrays/vectors/stacks/queues
         if (v.length === 0 || !Array.isArray(v[0])) {
           const cap = Math.min(v.length, 10);
@@ -805,10 +810,18 @@ export function runCppTrace(sourceCode, stdinText = '') {
     }
     if (expr.kind === 'index') {
       const baseRef = readLValRef(expr.target, scopes);
-      const idx = Math.trunc(evalExpr(expr.index, scopes));
+      const key = evalExpr(expr.index, scopes);
       const arr = baseRef.get();
+      if (arr instanceof Map) {
+        return {
+          get: () => arr.get(key) ?? 0,
+          set: (v) => { arr.set(key, v); },
+          name: `${baseRef.name}[${formatVal(key)}]`
+        };
+      }
+      const idx = Math.trunc(key);
       if (!Array.isArray(arr) && typeof arr !== 'string') {
-        throw new Error(`'${baseRef.name}' không phải mảng/vector.`);
+        throw new Error(`'${baseRef.name}' không phải mảng/vector/map.`);
       }
       return {
         get: () => arr[idx] ?? 0,
@@ -856,7 +869,9 @@ export function runCppTrace(sourceCode, stdinText = '') {
       }
       case 'index': {
         const arr = evalExpr(expr.target, scopes);
-        const idx = Math.trunc(evalExpr(expr.index, scopes));
+        const key = evalExpr(expr.index, scopes);
+        if (arr instanceof Map) return arr.has(key) ? arr.get(key) : 0;
+        const idx = Math.trunc(key);
         if (typeof arr === 'string') return arr[idx] ?? '';
         if (Array.isArray(arr)) return arr[idx] ?? 0;
         return 0;
@@ -940,9 +955,12 @@ export function runCppTrace(sourceCode, stdinText = '') {
         }
         if (m === 'top' || m === 'back') return Array.isArray(obj) ? obj[obj.length - 1] : 0;
         if (m === 'front') return Array.isArray(obj) ? obj[0] : 0;
-        if (m === 'size' || m === 'length') return obj?.length ?? 0;
-        if (m === 'empty') return (!obj || obj.length === 0) ? 1 : 0;
-        if (m === 'clear') { if (Array.isArray(obj)) obj.length = 0; return 0; }
+        if (m === 'size' || m === 'length') return obj instanceof Map ? obj.size : (obj?.length ?? 0);
+        if (m === 'empty') return obj instanceof Map ? (obj.size === 0 ? 1 : 0) : ((!obj || obj.length === 0) ? 1 : 0);
+        if (m === 'clear') { if (obj instanceof Map) obj.clear(); else if (Array.isArray(obj)) obj.length = 0; return 0; }
+        if (m === 'count' || m === 'find') {
+          if (obj instanceof Map) return obj.has(args[0]) ? 1 : 0;
+        }
         return 0;
       }
       case 'call': {
@@ -1173,7 +1191,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
       execStmt(fn.body, scopes);
     } catch (sig) {
       if (sig instanceof ReturnSignal) {
-        retVal = sig.value ?? 0;
+        retVal = sig.value !== undefined ? sig.value : 0;
       } else {
         throw sig;
       }
@@ -1187,7 +1205,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
         `Hàm <code>${label}</code> kết thúc${retVal !== undefined ? ` (trả về <code>${retVal}</code>)` : ''} và quay về node cha.`,
         {
           activeNode: parentId,
-          returnArrow: { from: nodeId, to: parentId, label: retVal !== 0 ? `ret ${retVal}` : 'return' },
+          returnArrow: { from: nodeId, to: parentId, label: (retVal !== 0 && retVal !== undefined) ? `ret ${formatVal(retVal)}` : 'return' },
           hint: `quay về tầng ${depth}`
         }
       );

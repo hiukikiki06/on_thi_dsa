@@ -1,6 +1,6 @@
-import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=3';
-import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=3';
-import { runCppTrace } from './cpp_engine.js?v=3';
+import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=4';
+import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=4';
+import { runCppTrace } from './cpp_engine.js?v=4';
 
 const state = {
   category: 'backtrack',
