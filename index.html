@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=3" />
 </head>
 <body>
   <div class="app-shell">
@@ -55,8 +55,8 @@
         </div>
 
         <!-- Built-in SVG Canvas -->
-        <div class="viz-canvas-wrap" id="vizCanvasWrap">
-          <!-- Floating Zoom & Pan Toolbar -->
+        <div class="viz-stage">
+          <!-- Floating Zoom & Pan Toolbar (always pinned, never scrolls away) -->
           <div class="zoom-toolbar" id="zoomToolbar">
             <button id="btnZoomOut" class="zoom-btn" title="Thu nhỏ (-)">−</button>
             <span id="zoomLabel" class="zoom-label">100%</span>
@@ -67,7 +67,9 @@
             <button id="btnExpandViz" class="zoom-btn zoom-btn-text" title="Phóng rộng vùng mô phỏng (Esc để thoát)">⛶ Mở rộng</button>
           </div>
 
-          <svg id="vizSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div class="viz-canvas-wrap" id="vizCanvasWrap">
+            <svg id="vizSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+          </div>
           <!-- Secondary Overlay Container for DP table / Stack bars / Aux info -->
           <div id="vizAuxOverlay" class="viz-aux-overlay hidden"></div>
         </div>
@@ -173,6 +175,6 @@
     </footer>
   </div>
 
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>

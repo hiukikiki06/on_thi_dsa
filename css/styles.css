@@ -346,6 +346,15 @@ html, body {
   color: var(--text-muted);
 }
 
+.viz-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 410px;
+  overflow: hidden;
+}
+
 .viz-canvas-wrap {
   flex: 1;
   min-height: 410px;
@@ -366,22 +375,21 @@ html, body {
   user-select: none;
 }
 
-/* Floating Zoom Toolbar */
+/* Floating Zoom Toolbar (always pinned top-right of stage) */
 .zoom-toolbar {
-  position: sticky;
+  position: absolute;
   top: 10px;
-  float: right;
-  margin: 10px 12px -46px 0;
-  z-index: 20;
+  right: 14px;
+  z-index: 30;
   display: inline-flex;
   align-items: center;
   gap: 3px;
   padding: 4px 6px;
   border-radius: 10px;
-  background: rgba(9, 17, 33, 0.88);
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: rgba(9, 17, 33, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.3);
   backdrop-filter: blur(8px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 .zoom-btn {

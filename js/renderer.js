@@ -94,8 +94,8 @@ function layoutTree(nodes, edges, opts = {}) {
   if (!root) return { pos: new Map(), metrics: new Map(), childrenMap, width: 800, height: 420, maxDepth: 0 };
 
   const metrics = new Map(nodes.map(n => [n.id, getNodeMetrics(n, opts)]));
-  const gap = opts.siblingGap ?? (nodes.length > 20 ? 22 : 28);
-  const ySpacing = opts.ySpacing || 112;
+  const gap = opts.siblingGap ?? (nodes.length > 20 ? 28 : 34);
+  const ySpacing = opts.ySpacing || 124;
   const padLeft = opts.padLeft || 118;
   const padRight = opts.padRight || 52;
   const padTop = opts.padTop || 56;
