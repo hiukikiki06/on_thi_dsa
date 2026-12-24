@@ -1,6 +1,6 @@
 import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=7';
 import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=7';
-import { runCppTrace, runCppJudge } from './cpp_engine.js?v=7';
+import { runCppTrace, runCppJudge } from './cpp_engine.js?v=8';
 import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=7';
 
 const STORAGE_KEY_STATUS = 'ptit_dsa_status_v1';

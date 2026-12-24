@@ -204,14 +204,19 @@ class Parser {
           else if (x.value === '>') depth--;
           if (depth > 0) inner += x.value;
         }
-        while (this.match('*') || this.match('&')) {}
-        return { kind: base, inner };
+        let isPtr = false;
+        let isRef = false;
+        while (this.match('*') || this.match('&')) {
+          if (this.tokens[this.pos - 1].value === '*') isPtr = true;
+          else isRef = true;
+        }
+        return { kind: base, inner, isPtr, isRef };
       }
     }
     let isPtr = false;
     while (this.match('*')) isPtr = true;
-    this.match('&');
-    return { kind: 'scalar', base, isPtr };
+    const isRef = this.match('&');
+    return { kind: 'scalar', base, isPtr, isRef };
   }
 
   parseProgram() {
@@ -313,7 +318,7 @@ class Parser {
       const pType = this.parseType();
       while (this.match('*') || this.match('&')) {}
       const pName = this.next();
-      params.push({ type: pType, name: pName.value });
+      params.push({ type: pType, name: pName.value, isRef: !!pType.isRef });
       this.match(',');
     }
     this.expect(')');
@@ -853,6 +858,10 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
     if (expr.kind === 'var') {
       const env = getEnv(scopes, expr.name);
       if (!env) throw new Error(`Biến '${expr.name}' chưa được khai báo.`);
+      const value = env.get(expr.name);
+      if (value && value.__reference) {
+        return { get: () => value.__reference.get(), set: (v) => value.__reference.set(v), name: expr.name };
+      }
       return { get: () => env.get(expr.name), set: (v) => env.set(expr.name, v), name: expr.name };
     }
     if (expr.kind === 'member') {
@@ -915,7 +924,8 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       case 'var': {
         const env = getEnv(scopes, expr.name);
         if (!env) return 0;
-        return env.get(expr.name);
+        const value = env.get(expr.name);
+        return value && value.__reference ? value.__reference.get() : value;
       }
       case 'member': {
         const obj = evalExpr(expr.target, scopes);
@@ -1096,7 +1106,10 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         }
         const fn = fnMap.get(expr.name);
         if (!fn) throw new Error(`Không tìm thấy hàm '${expr.name}()' ở dòng ${expr.line}.`);
-        return callFunction(fn, args, expr.line);
+        const argRefs = fn.params.map((p, i) => p.isRef && expr.args[i]
+          ? readLValRef(expr.args[i], scopes)
+          : null);
+        return callFunction(fn, args, expr.line, argRefs);
       }
     }
     return 0;
@@ -1261,7 +1274,7 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
     }
   }
 
-  function callFunction(fn, args, callLine) {
+  function callFunction(fn, args, callLine, argRefs = []) {
     if (callStack.length >= maxDepth) {
       truncated = true;
       return 0;
@@ -1297,7 +1310,7 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
     const localChips = [];
     fn.params.forEach((p, idx) => {
       const val = args[idx] !== undefined ? args[idx] : 0;
-      fnScope.set(p.name, val);
+      fnScope.set(p.name, p.isRef && argRefs[idx] ? { __reference: argRefs[idx] } : val);
       if (!judgeMode) localChips.push({ name: p.name, value: formatVal(val) });
     });
 
