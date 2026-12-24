@@ -3,29 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DSA Tree Visualizer — Mô phỏng Đệ quy, Quay lui, Stack, Cây, DP, Đồ thị & Code C++</title>
+  <title>PTIT DSA Studio — Mô phỏng Cây & Hệ thống Chấm bài Code PTIT</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=4" />
+  <link rel="stylesheet" href="css/styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
     <!-- Top Header -->
     <header class="top-header">
       <div class="brand-row">
-        <div class="title-group">
-          <h1 id="pageTitle">Cây Đệ Quy Sinh Tổ Hợp <span class="title-accent" id="pageSubtitle">(N = 4, K = 3)</span></h1>
+        <div class="brand-left">
+          <span class="ptit-logo">PTIT DSA</span>
+          <div class="title-group">
+            <h1 id="pageTitle">Cây Đệ Quy Sinh Tổ Hợp <span class="title-accent" id="pageSubtitle">(N = 4, K = 3)</span></h1>
+          </div>
         </div>
+
+        <!-- Main Mode Switcher -->
+        <div class="mode-switch" id="modeSwitch">
+          <button class="mode-btn active" data-mode="viz">🌳 Mô phỏng cây</button>
+          <button class="mode-btn mode-judge" data-mode="judge">🏆 Chấm bài (Code PTIT)</button>
+        </div>
+
         <div class="legend-bar" id="legendBar">
-          <span class="legend-item"><span class="dot dot-active"></span> Đang xét (Active)</span>
-          <span class="legend-item"><span class="dot dot-leaf"></span> Chạm đáy / Đã xong</span>
-          <span class="legend-item"><span class="line-return"></span> Quay lui (Return)</span>
+          <span class="legend-item"><span class="dot dot-active"></span> Đang xét</span>
+          <span class="legend-item"><span class="dot dot-leaf"></span> Đã xong / Nghiệm</span>
+          <span class="legend-item"><span class="line-return"></span> Quay lui</span>
         </div>
       </div>
 
-      <!-- Navigation & Category Tabs -->
-      <nav class="nav-strip">
+      <!-- Visualizer Navigation Strip -->
+      <nav class="nav-strip" id="vizNavStrip">
         <div class="category-tabs" id="categoryTabs">
           <button class="cat-tab active" data-cat="backtrack">Sinh & Quay lui</button>
           <button class="cat-tab" data-cat="stack">Stack</button>
@@ -43,138 +53,226 @@
       </nav>
     </header>
 
-    <!-- Main Workspace Grid -->
-    <main class="workspace">
-      <!-- Left Visualization Panel -->
-      <section class="viz-panel card" id="vizPanel">
-        <div class="viz-header">
-          <span class="viz-label-left" id="vizLabelLeft">Chiều sâu hàm gọi <code>dfs(i)</code></span>
-          <div class="viz-header-right">
-            <span class="viz-label-right" id="vizLabelRight">Cận vòng lặp: <code>j ∈ [a[i-1]+1 .. n-k+i]</code></span>
+    <!-- ==================== VIEW 1: TREE VISUALIZER ==================== -->
+    <div id="vizView">
+      <main class="workspace">
+        <!-- Left Visualization Panel -->
+        <section class="viz-panel card" id="vizPanel">
+          <div class="viz-header">
+            <span class="viz-label-left" id="vizLabelLeft">Chiều sâu hàm gọi <code>dfs(i)</code></span>
+            <div class="viz-header-right">
+              <span class="viz-label-right" id="vizLabelRight">Cận vòng lặp: <code>j ∈ [a[i-1]+1 .. n-k+i]</code></span>
+            </div>
           </div>
+
+          <!-- Built-in SVG Canvas -->
+          <div class="viz-stage">
+            <div class="zoom-toolbar" id="zoomToolbar">
+              <button id="btnZoomOut" class="zoom-btn" title="Thu nhỏ (-)">−</button>
+              <span id="zoomLabel" class="zoom-label">100%</span>
+              <button id="btnZoomIn" class="zoom-btn" title="Phóng to (+)">+</button>
+              <span class="zoom-sep"></span>
+              <button id="btnFitView" class="zoom-btn zoom-btn-text" title="Vừa khung nhìn (F)">⊡ Vừa khung</button>
+              <button id="btnAutoFollow" class="zoom-btn zoom-btn-text active" title="Tự động cuộn theo node đang xét">🎯 Theo node</button>
+              <button id="btnExpandViz" class="zoom-btn zoom-btn-text" title="Phóng rộng vùng mô phỏng (Esc để thoát)">⛶ Mở rộng</button>
+            </div>
+
+            <div class="viz-canvas-wrap" id="vizCanvasWrap">
+              <svg id="vizSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+            <div id="vizAuxOverlay" class="viz-aux-overlay hidden"></div>
+          </div>
+
+          <!-- Custom C++ Split Editor Panel -->
+          <div id="cppEditorDrawer" class="cpp-drawer hidden">
+            <div class="cpp-drawer-head">
+              <div class="cpp-head-left">
+                <span class="cpp-badge">C++ Tracer</span>
+                <select id="cppTemplateSelect" class="ctrl-select ctrl-select-sm" title="Chọn code mẫu">
+                  <option value="comb">Mẫu: Sinh tổ hợp C(n,k)</option>
+                  <option value="perm">Mẫu: Sinh hoán vị</option>
+                  <option value="subset">Mẫu: Dãy con tổng = S</option>
+                  <option value="fib_memo">Mẫu: Fibonacci (Đệ quy + Memo)</option>
+                  <option value="stack_paren">Mẫu: Stack kiểm tra ngoặc</option>
+                  <option value="dfs_graph">Mẫu: DFS Đồ thị</option>
+                </select>
+                <label class="btn-secondary btn-xs file-upload-btn" title="Tải file .cpp từ máy">
+                  📁 Mở file .cpp
+                  <input type="file" id="cppFileInput" accept=".cpp,.cc,.cxx,.c,.txt" hidden />
+                </label>
+              </div>
+              <div class="cpp-head-right">
+                <button id="btnRunCpp" class="btn-primary btn-xs">▶ Chạy & Mô phỏng</button>
+              </div>
+            </div>
+
+            <div class="cpp-drawer-body">
+              <div class="cpp-editor-col">
+                <div class="mini-label">CODE C++ (Hỗ trợ struct, con trỏ, map, vector, stack, queue, đệ quy)</div>
+                <textarea id="cppCodeInput" spellcheck="false"></textarea>
+              </div>
+              <div class="cpp-io-col">
+                <div class="mini-label">INPUT (cin)</div>
+                <textarea id="cppStdinInput" class="cpp-stdin" spellcheck="false" placeholder="Ví dụ: 4 3"></textarea>
+                <div id="cppStatusBox" class="cpp-status">Sẵn sàng. Bấm "Chạy & Mô phỏng" để tạo cây gọi hàm.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="output-strip">
+            <span class="output-label">KẾT QUẢ (OUTPUT):</span>
+            <div id="outputTokens" class="output-tokens"></div>
+          </div>
+        </section>
+
+        <!-- Right Sidebar -->
+        <aside class="side-panel">
+          <div class="side-card card">
+            <div class="side-card-title">
+              <span>TRẠNG THÁI BỘ NHỚ HIỆN TẠI</span>
+              <span class="mem-hint" id="memHint"></span>
+            </div>
+            <div id="memoryContent" class="memory-content"></div>
+          </div>
+
+          <div class="side-card step-card card">
+            <div class="step-card-title-text" id="stepTitle">Bước 1: Khởi tạo</div>
+            <p class="step-desc" id="stepDesc">Nhấn <strong>Phát</strong> hoặc nút <strong>Tiếp</strong> để chạy từng bước mô phỏng.</p>
+          </div>
+
+          <div class="side-card code-card card">
+            <div class="code-card-head">
+              <span id="codePanelTitle">LUỒNG CHẠY CODE C++</span>
+              <div class="lang-switch" id="langSwitch">
+                <button class="lang-btn active" data-lang="cpp">C++</button>
+                <button class="lang-btn" data-lang="py">Python</button>
+              </div>
+            </div>
+            <div class="code-viewer" id="codeViewer"></div>
+          </div>
+        </aside>
+      </main>
+
+      <footer class="playback-bar card" style="margin-top:12px;">
+        <div class="playback-buttons">
+          <button id="btnReset" class="pb-btn" title="Về bước đầu (R)">⏮</button>
+          <button id="btnPrev" class="pb-btn" title="Bước trước (←)">◀</button>
+          <button id="btnPlay" class="pb-btn pb-play" title="Phát / Tạm dừng (Space)">▶</button>
+          <button id="btnNext" class="pb-btn" title="Bước tiếp (→)">▶|</button>
         </div>
 
-        <!-- Built-in SVG Canvas -->
-        <div class="viz-stage">
-          <!-- Floating Zoom & Pan Toolbar (always pinned, never scrolls away) -->
-          <div class="zoom-toolbar" id="zoomToolbar">
-            <button id="btnZoomOut" class="zoom-btn" title="Thu nhỏ (-)">−</button>
-            <span id="zoomLabel" class="zoom-label">100%</span>
-            <button id="btnZoomIn" class="zoom-btn" title="Phóng to (+)">+</button>
-            <span class="zoom-sep"></span>
-            <button id="btnFitView" class="zoom-btn zoom-btn-text" title="Vừa khung nhìn (F)">⊡ Vừa khung</button>
-            <button id="btnAutoFollow" class="zoom-btn zoom-btn-text active" title="Tự động cuộn theo node đang xét">🎯 Theo node</button>
-            <button id="btnExpandViz" class="zoom-btn zoom-btn-text" title="Phóng rộng vùng mô phỏng (Esc để thoát)">⛶ Mở rộng</button>
-          </div>
-
-          <div class="viz-canvas-wrap" id="vizCanvasWrap">
-            <svg id="vizSvg" xmlns="http://www.w3.org/2000/svg"></svg>
-          </div>
-          <!-- Secondary Overlay Container for DP table / Stack bars / Aux info -->
-          <div id="vizAuxOverlay" class="viz-aux-overlay hidden"></div>
+        <div class="scrubber-wrap">
+          <input type="range" id="stepSlider" min="0" max="0" value="0" />
+          <div class="step-counter" id="stepCounter">Bước 0 / 0</div>
         </div>
 
-        <!-- Custom C++ Split Editor Panel (shown only when tab == cpp) -->
-        <div id="cppEditorDrawer" class="cpp-drawer hidden">
-          <div class="cpp-drawer-head">
-            <div class="cpp-head-left">
-              <span class="cpp-badge">C++ Tracer</span>
-              <select id="cppTemplateSelect" class="ctrl-select ctrl-select-sm" title="Chọn code mẫu">
-                <option value="comb">Mẫu: Sinh tổ hợp C(n,k)</option>
-                <option value="perm">Mẫu: Sinh hoán vị</option>
-                <option value="subset">Mẫu: Dãy con tổng = S</option>
-                <option value="fib_memo">Mẫu: Fibonacci (Đệ quy + Memo)</option>
-                <option value="stack_paren">Mẫu: Stack kiểm tra ngoặc</option>
-                <option value="dfs_graph">Mẫu: DFS Đồ thị</option>
-              </select>
+        <div class="speed-wrap">
+          <label for="speedSelect">Tốc độ:</label>
+          <select id="speedSelect" class="ctrl-select ctrl-select-sm">
+            <option value="1400">0.5x</option>
+            <option value="900" selected>1x</option>
+            <option value="550">1.5x</option>
+            <option value="320">2x</option>
+            <option value="160">4x</option>
+          </select>
+        </div>
+      </footer>
+    </div>
+
+    <!-- ==================== VIEW 2: CODE PTIT JUDGE ==================== -->
+    <div id="judgeView" class="judge-workspace hidden">
+      <!-- Problem Bank Sidebar -->
+      <aside class="prob-sidebar card">
+        <div class="prob-sidebar-head">
+          <div class="prob-stats">
+            <span>NGÂN HÀNG ĐỀ PTIT</span>
+            <span class="ac-count" id="solvedCounter">AC: 0 / 0</span>
+          </div>
+          <input type="text" id="probSearch" class="prob-search" placeholder="Tìm mã bài hoặc tên bài..." />
+          <div class="topic-pills" id="topicPills"></div>
+        </div>
+        <div class="prob-list" id="probList"></div>
+      </aside>
+
+      <!-- Problem Statement + Editor + Verdict -->
+      <section class="prob-main">
+        <!-- Statement -->
+        <article class="statement-card card" id="statementCard">
+          <div class="statement-top">
+            <div>
+              <div class="statement-code" id="stmtCode">DSA_P001</div>
+              <h2 class="statement-title" id="stmtTitle">TỔ HỢP “NGƯỢC”</h2>
+            </div>
+            <div class="meta-chips" id="stmtMeta"></div>
+          </div>
+
+          <div class="stmt-section">
+            <h3>Đề bài</h3>
+            <p id="stmtDesc"></p>
+          </div>
+          <div class="stmt-section">
+            <h3>Input</h3>
+            <p id="stmtInput"></p>
+          </div>
+          <div class="stmt-section">
+            <h3>Output</h3>
+            <p id="stmtOutput"></p>
+          </div>
+          <div class="stmt-section">
+            <h3>Ví dụ</h3>
+            <div id="stmtSamples"></div>
+          </div>
+        </article>
+
+        <!-- Code Editor -->
+        <div class="judge-editor-card card">
+          <div class="judge-editor-head">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="mini-label" style="margin:0;">BÀI NỘP C++ (G++ / C++17 Client Judge)</span>
               <label class="btn-secondary btn-xs file-upload-btn" title="Tải file .cpp từ máy">
-                📁 Mở file .cpp
-                <input type="file" id="cppFileInput" accept=".cpp,.cc,.cxx,.c,.txt" hidden />
+                📁 Tải file .cpp
+                <input type="file" id="judgeFileInput" accept=".cpp,.cc,.cxx,.c,.txt" hidden />
               </label>
             </div>
-            <div class="cpp-head-right">
-              <button id="btnRunCpp" class="btn-primary btn-xs">▶ Chạy & Mô phỏng</button>
+            <div class="judge-actions">
+              <button id="btnVisualizeSubmission" class="btn-secondary btn-sm">🌳 Mô phỏng code này</button>
+              <button id="btnRunSample" class="btn-primary btn-sm">▶ Chạy Test Ví Dụ</button>
+              <button id="btnSubmitJudge" class="btn-ptit btn-sm">🚀 Nộp bài (Chấm TC)</button>
             </div>
           </div>
-
-          <div class="cpp-drawer-body">
-            <div class="cpp-editor-col">
-              <div class="mini-label">CODE C++ (Tự động dò hàm đệ quy, mảng, vector, stack, queue, cout)</div>
-              <textarea id="cppCodeInput" spellcheck="false"></textarea>
-            </div>
-            <div class="cpp-io-col">
-              <div class="mini-label">INPUT (cin)</div>
-              <textarea id="cppStdinInput" class="cpp-stdin" spellcheck="false" placeholder="Ví dụ: 4 3"></textarea>
-              <div id="cppStatusBox" class="cpp-status">Sẵn sàng. Bấm "Chạy & Mô phỏng" để tạo cây gọi hàm.</div>
-            </div>
-          </div>
+          <textarea id="judgeCodeEditor" class="judge-editor" spellcheck="false" placeholder="#include <bits/stdc++.h>&#10;using namespace std;&#10;&#10;int main() {&#10;    // Viết code C++ của bạn ở đây...&#10;    return 0;&#10;}"></textarea>
         </div>
 
-        <!-- Output strip -->
-        <div class="output-strip">
-          <span class="output-label">KẾT QUẢ (OUTPUT):</span>
-          <div id="outputTokens" class="output-tokens"></div>
+        <!-- Verdict Result -->
+        <div class="verdict-card card hidden" id="verdictCard">
+          <div id="verdictSummary" class="verdict-summary AC">AC — Đã vượt qua toàn bộ test case!</div>
+          <div id="tcList" class="tc-list"></div>
+        </div>
+
+        <!-- Submission History -->
+        <div class="verdict-card card">
+          <div class="mini-label" style="margin-bottom:8px;">LỊCH SỬ NỘP BÀI (LƯU TRÊN TRÌNH DUYỆT)</div>
+          <div style="overflow-x:auto;">
+            <table class="sub-table">
+              <thead>
+                <tr>
+                  <th>Thời gian</th>
+                  <th>Mã bài</th>
+                  <th>Kết quả</th>
+                  <th>Test đạt</th>
+                  <th>Thời gian chạy</th>
+                </tr>
+              </thead>
+              <tbody id="subHistoryBody">
+                <tr><td colspan="5" style="color:#64748b;">Chưa có bài nộp nào.</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
-
-      <!-- Right Sidebar -->
-      <aside class="side-panel">
-        <!-- Memory State Card -->
-        <div class="side-card card">
-          <div class="side-card-title">
-            <span>TRẠNG THÁI BỘ NHỚ HIỆN TẠI</span>
-            <span class="mem-hint" id="memHint"></span>
-          </div>
-          <div id="memoryContent" class="memory-content"></div>
-        </div>
-
-        <!-- Step Explanation Card -->
-        <div class="side-card step-card card">
-          <div class="step-card-title-text" id="stepTitle">Bước 1: Khởi tạo</div>
-          <p class="step-desc" id="stepDesc">Nhấn <strong>Phát</strong> hoặc nút <strong>Tiếp</strong> để chạy từng bước mô phỏng.</p>
-        </div>
-
-        <!-- Code Flow Card -->
-        <div class="side-card code-card card">
-          <div class="code-card-head">
-            <span id="codePanelTitle">LUỒNG CHẠY CODE C++</span>
-            <div class="lang-switch" id="langSwitch">
-              <button class="lang-btn active" data-lang="cpp">C++</button>
-              <button class="lang-btn" data-lang="py">Python</button>
-            </div>
-          </div>
-          <div class="code-viewer" id="codeViewer"></div>
-        </div>
-      </aside>
-    </main>
-
-    <!-- Bottom Playback Bar -->
-    <footer class="playback-bar card">
-      <div class="playback-buttons">
-        <button id="btnReset" class="pb-btn" title="Về bước đầu (R)">⏮</button>
-        <button id="btnPrev" class="pb-btn" title="Bước trước (←)">◀</button>
-        <button id="btnPlay" class="pb-btn pb-play" title="Phát / Tạm dừng (Space)">▶</button>
-        <button id="btnNext" class="pb-btn" title="Bước tiếp (→)">▶|</button>
-      </div>
-
-      <div class="scrubber-wrap">
-        <input type="range" id="stepSlider" min="0" max="0" value="0" />
-        <div class="step-counter" id="stepCounter">Bước 0 / 0</div>
-      </div>
-
-      <div class="speed-wrap">
-        <label for="speedSelect">Tốc độ:</label>
-        <select id="speedSelect" class="ctrl-select ctrl-select-sm">
-          <option value="1400">0.5x</option>
-          <option value="900" selected>1x</option>
-          <option value="550">1.5x</option>
-          <option value="320">2x</option>
-          <option value="160">4x</option>
-        </select>
-      </div>
-    </footer>
+    </div>
   </div>
 
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>

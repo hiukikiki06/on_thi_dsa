@@ -1,8 +1,14 @@
-import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=4';
-import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=4';
-import { runCppTrace } from './cpp_engine.js?v=4';
+import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=5';
+import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=5';
+import { runCppTrace, runCppJudge } from './cpp_engine.js?v=5';
+import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=5';
+
+const STORAGE_KEY_STATUS = 'ptit_dsa_status_v1';
+const STORAGE_KEY_SUBS = 'ptit_dsa_subs_v1';
+const STORAGE_KEY_DRAFTS = 'ptit_dsa_drafts_v1';
 
 const state = {
+  appMode: 'viz', // 'viz' | 'judge'
   category: 'backtrack',
   algoId: 'combination',
   lang: 'cpp',
@@ -13,13 +19,38 @@ const state = {
   zoom: 1,
   autoFollow: true,
   baseSvgW: 800,
-  baseSvgH: 420
+  baseSvgH: 420,
+  // Judge state
+  topicFilter: 'all',
+  searchQuery: '',
+  currentProblemCode: PROBLEMS[0].code,
+  problemStatus: loadJson(STORAGE_KEY_STATUS, {}),
+  submissions: loadJson(STORAGE_KEY_SUBS, []),
+  drafts: loadJson(STORAGE_KEY_DRAFTS, {})
 };
 
-// DOM refs
+function loadJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJson(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+}
+
 const $ = (id) => document.getElementById(id);
 const els = {
   pageTitle: $('pageTitle'),
+  modeSwitch: $('modeSwitch'),
+  legendBar: $('legendBar'),
+  vizNavStrip: $('vizNavStrip'),
+  vizView: $('vizView'),
+  judgeView: $('judgeView'),
+  // Viz elements
   vizLabelLeft: $('vizLabelLeft'),
   vizLabelRight: $('vizLabelRight'),
   categoryTabs: $('categoryTabs'),
@@ -58,9 +89,70 @@ const els = {
   btnNext: $('btnNext'),
   stepSlider: $('stepSlider'),
   stepCounter: $('stepCounter'),
-  speedSelect: $('speedSelect')
+  speedSelect: $('speedSelect'),
+  // Judge elements
+  solvedCounter: $('solvedCounter'),
+  probSearch: $('probSearch'),
+  topicPills: $('topicPills'),
+  probList: $('probList'),
+  stmtCode: $('stmtCode'),
+  stmtTitle: $('stmtTitle'),
+  stmtMeta: $('stmtMeta'),
+  stmtDesc: $('stmtDesc'),
+  stmtInput: $('stmtInput'),
+  stmtOutput: $('stmtOutput'),
+  stmtSamples: $('stmtSamples'),
+  judgeFileInput: $('judgeFileInput'),
+  judgeCodeEditor: $('judgeCodeEditor'),
+  btnVisualizeSubmission: $('btnVisualizeSubmission'),
+  btnRunSample: $('btnRunSample'),
+  btnSubmitJudge: $('btnSubmitJudge'),
+  verdictCard: $('verdictCard'),
+  verdictSummary: $('verdictSummary'),
+  tcList: $('tcList'),
+  subHistoryBody: $('subHistoryBody')
 };
 
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+// ============================================================
+// MODE SWITCHING (Visualizer <-> Code PTIT Judge)
+// ============================================================
+function switchAppMode(mode) {
+  stopPlayback();
+  state.appMode = mode;
+  els.modeSwitch.querySelectorAll('.mode-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === mode);
+  });
+
+  if (mode === 'judge') {
+    els.vizView.classList.add('hidden');
+    els.vizNavStrip.classList.add('hidden');
+    els.legendBar.classList.add('hidden');
+    els.judgeView.classList.remove('hidden');
+    els.pageTitle.innerHTML = 'Hệ Thống Chấm Bài <span class="title-accent">Code PTIT</span>';
+    renderTopicPills();
+    renderProblemList();
+    selectProblem(state.currentProblemCode);
+    renderSubHistory();
+  } else {
+    els.judgeView.classList.add('hidden');
+    els.vizView.classList.remove('hidden');
+    els.vizNavStrip.classList.remove('hidden');
+    els.legendBar.classList.remove('hidden');
+    applySimHeader();
+    renderCurrentStep();
+  }
+}
+
+// ============================================================
+// TREE VISUALIZER LOGIC
+// ============================================================
 function stopPlayback() {
   if (state.timer) {
     clearInterval(state.timer);
@@ -71,13 +163,8 @@ function stopPlayback() {
 
 function togglePlayback() {
   if (!state.sim || !state.sim.steps.length) return;
-  if (state.timer) {
-    stopPlayback();
-    return;
-  }
-  if (state.stepIdx >= state.sim.steps.length - 1) {
-    state.stepIdx = 0;
-  }
+  if (state.timer) { stopPlayback(); return; }
+  if (state.stepIdx >= state.sim.steps.length - 1) state.stepIdx = 0;
   els.btnPlay.textContent = '❚❚';
   state.timer = setInterval(() => {
     if (state.stepIdx < state.sim.steps.length - 1) {
@@ -92,7 +179,6 @@ function togglePlayback() {
 function selectCategory(cat) {
   stopPlayback();
   state.category = cat;
-
   els.categoryTabs.querySelectorAll('.cat-tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.cat === cat);
   });
@@ -102,9 +188,7 @@ function selectCategory(cat) {
     els.cppDrawer.classList.remove('hidden');
     els.langSwitch.classList.add('hidden');
     state.lang = 'cpp';
-    if (!els.cppCodeInput.value.trim()) {
-      loadCppTemplate('comb');
-    }
+    if (!els.cppCodeInput.value.trim()) loadCppTemplate('comb');
     executeCustomCpp();
     return;
   }
@@ -167,9 +251,7 @@ function renderParamInputs() {
       if (p.type === 'text') inp.classList.add('param-text');
       if (p.min !== undefined) inp.min = p.min;
       if (p.max !== undefined) inp.max = p.max;
-      inp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') buildCurrentAlgo();
-      });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') buildCurrentAlgo(); });
       wrap.appendChild(inp);
     }
     els.paramInputs.appendChild(wrap);
@@ -188,8 +270,7 @@ function buildCurrentAlgo() {
   stopPlayback();
   const algo = getCurrentAlgoConfig();
   if (!algo) return;
-  const params = readParams();
-  state.sim = algo.build(params);
+  state.sim = algo.build(readParams());
   state.stepIdx = 0;
   applySimHeader();
   renderCurrentStep(true);
@@ -202,13 +283,6 @@ function applySimHeader() {
   els.vizLabelRight.innerHTML = state.sim.vizLabelRight || '';
   els.stepSlider.max = String(Math.max(0, state.sim.steps.length - 1));
   els.stepSlider.value = '0';
-}
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }
 
 function renderCode(activeLine) {
@@ -224,9 +298,7 @@ function renderCode(activeLine) {
   }).join('');
 
   const activeEl = els.codeViewer.querySelector('.code-line.active');
-  if (activeEl) {
-    activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }
+  if (activeEl) activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 function renderMemory(mem) {
@@ -245,9 +317,7 @@ function renderMemory(mem) {
     row.className = 'mem-array';
     if (!arr.values.length) {
       const empty = document.createElement('span');
-      empty.style.color = '#5d7396';
-      empty.style.fontSize = '0.78rem';
-      empty.style.fontFamily = 'JetBrains Mono, monospace';
+      empty.style.cssText = 'color:#64748b;font-size:0.78rem;font-family:JetBrains Mono,monospace;';
       empty.textContent = '(rỗng)';
       row.appendChild(empty);
     } else {
@@ -280,7 +350,7 @@ function renderMemory(mem) {
 
 function renderOutput(outList) {
   if (!outList || !outList.length) {
-    els.outputTokens.innerHTML = '<span style="color:#4f6587;font-size:0.78rem;">Chưa có kết quả...</span>';
+    els.outputTokens.innerHTML = '<span style="color:#64748b;font-size:0.78rem;">Chưa có kết quả...</span>';
     return;
   }
   els.outputTokens.innerHTML = outList
@@ -293,19 +363,14 @@ function applyZoom(newZoom, focusPos = null) {
   els.vizSvg.style.width = `${Math.round(state.baseSvgW * state.zoom)}px`;
   els.vizSvg.style.height = `${Math.round(state.baseSvgH * state.zoom)}px`;
   els.zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
-
-  if (focusPos) {
-    centerOnPoint(focusPos.x, focusPos.y);
-  }
+  if (focusPos) centerOnPoint(focusPos.x, focusPos.y);
 }
 
 function centerOnPoint(svgX, svgY) {
   const wrap = els.vizCanvasWrap;
-  const targetLeft = svgX * state.zoom - wrap.clientWidth / 2;
-  const targetTop = svgY * state.zoom - wrap.clientHeight / 2;
   wrap.scrollTo({
-    left: Math.max(0, targetLeft),
-    top: Math.max(0, targetTop),
+    left: Math.max(0, svgX * state.zoom - wrap.clientWidth / 2),
+    top: Math.max(0, svgY * state.zoom - wrap.clientHeight / 2),
     behavior: 'smooth'
   });
 }
@@ -314,9 +379,7 @@ function fitTreeToView() {
   const wrap = els.vizCanvasWrap;
   const cw = Math.max(wrap.clientWidth - 16, 320);
   const ch = Math.max(wrap.clientHeight - 16, 320);
-  const scaleX = cw / state.baseSvgW;
-  const scaleY = ch / state.baseSvgH;
-  const fit = Math.min(scaleX, scaleY, 1.15);
+  const fit = Math.min(cw / state.baseSvgW, ch / state.baseSvgH, 1.15);
   applyZoom(Math.max(0.35, fit));
   wrap.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
 }
@@ -328,17 +391,14 @@ function renderCurrentStep(forceFit = false) {
   const step = state.sim.steps[idx];
 
   let activePos = null;
-  // Update main SVG
   if (state.sim.mode === 'graph_tree') {
     renderGraphAndTree(els.vizSvg, state.sim.graphData, step);
     renderAuxDPTable(els.vizAuxOverlay, null);
-    state.baseSvgW = 920;
-    state.baseSvgH = 430;
+    state.baseSvgW = 920; state.baseSvgH = 430;
   } else if (state.sim.mode === 'stack') {
     renderStackView(els.vizSvg, state.sim.stackData, step);
     renderAuxDPTable(els.vizAuxOverlay, null);
-    state.baseSvgW = 860;
-    state.baseSvgH = 420;
+    state.baseSvgW = 860; state.baseSvgH = 420;
   } else {
     const info = renderTree(els.vizSvg, state.sim.tree, step, state.sim.treeOptions || {});
     renderAuxDPTable(els.vizAuxOverlay, step.dpTable || null);
@@ -349,16 +409,14 @@ function renderCurrentStep(forceFit = false) {
     }
   }
 
-  if (forceFit) {
-    fitTreeToView();
-  } else {
+  if (forceFit) fitTreeToView();
+  else {
     applyZoom(state.zoom);
     if (state.autoFollow && activePos && state.baseSvgW * state.zoom > els.vizCanvasWrap.clientWidth + 40) {
       centerOnPoint(activePos.x, activePos.y);
     }
   }
 
-  // Update right panel
   renderMemory(step.memory);
   els.stepTitle.textContent = step.title || `Bước ${idx + 1}`;
   els.stepDesc.innerHTML = step.desc || '';
@@ -366,8 +424,6 @@ function renderCurrentStep(forceFit = false) {
     ? step.line
     : (state.lang === 'cpp' ? step.lineCpp : step.linePy);
   renderCode(activeLine);
-
-  // Update output & scrubber
   renderOutput(step.output);
   els.stepSlider.value = String(idx);
   els.stepCounter.textContent = `Bước ${idx + 1} / ${state.sim.steps.length}`;
@@ -392,7 +448,7 @@ function executeCustomCpp() {
       title: 'Mô Phỏng Code C++ Của Bạn',
       subtitle: `(${res.nodeCount} node gọi hàm, ${res.steps.length} bước)`,
       vizLabelLeft: 'Cây gọi hàm tự động sinh từ code C++',
-      vizLabelRight: 'Cập nhật biến, mảng, stack, queue, cout theo từng bước',
+      vizLabelRight: 'Hỗ trợ struct, con trỏ, map, vector, stack, queue',
       treeOptions: { leafAsPill: true, showBaseTag: false },
       codeCpp: res.codeLines,
       codePy: [],
@@ -413,11 +469,213 @@ function executeCustomCpp() {
   }
 }
 
-// Event listeners
+// ============================================================
+// CODE PTIT JUDGE LOGIC
+// ============================================================
+function normalizeOutput(text) {
+  return String(text || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map(line => line.trim().replace(/[ \t]+/g, ' '))
+    .filter(line => line.length > 0)
+    .join('\n');
+}
+
+function renderTopicPills() {
+  els.topicPills.innerHTML = PROBLEM_TOPICS.map(t =>
+    `<button class="topic-pill${state.topicFilter === t.id ? ' active' : ''}" data-topic="${t.id}">${t.label}</button>`
+  ).join('');
+}
+
+function renderProblemList() {
+  const q = state.searchQuery.trim().toLowerCase();
+  const solvedCount = PROBLEMS.filter(p => state.problemStatus[p.code] === 'AC').length;
+  els.solvedCounter.textContent = `AC: ${solvedCount} / ${PROBLEMS.length}`;
+
+  const filtered = PROBLEMS.filter(p => {
+    if (state.topicFilter !== 'all' && p.topic !== state.topicFilter) return false;
+    if (q && !p.code.toLowerCase().includes(q) && !p.title.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  els.probList.innerHTML = filtered.map(p => {
+    const st = state.problemStatus[p.code] || 'NEW';
+    const isAct = p.code === state.currentProblemCode;
+    return `
+      <button class="prob-item${isAct ? ' active' : ''}" data-code="${p.code}">
+        <div class="prob-item-info">
+          <div class="prob-item-code">${p.code}</div>
+          <div class="prob-item-title">${escapeHtml(p.title)}</div>
+        </div>
+        <span class="status-badge badge-${st}">${st}</span>
+      </button>
+    `;
+  }).join('') || '<div style="padding:12px;font-size:0.82rem;color:#64748b;">Không tìm thấy bài phù hợp.</div>';
+}
+
+function getCurrentProblem() {
+  return PROBLEMS.find(p => p.code === state.currentProblemCode) || PROBLEMS[0];
+}
+
+function selectProblem(code) {
+  state.currentProblemCode = code;
+  const p = getCurrentProblem();
+  els.stmtCode.textContent = p.code;
+  els.stmtTitle.textContent = p.title;
+  const topicLbl = PROBLEM_TOPICS.find(t => t.id === p.topic)?.label || p.topic;
+  els.stmtMeta.innerHTML = `
+    <span class="meta-chip">${topicLbl}</span>
+    <span class="meta-chip">Độ khó: ${p.difficulty}</span>
+    <span class="meta-chip">⏱ ${p.timeLimit}</span>
+    <span class="meta-chip">💾 ${p.memoryLimit}</span>
+    <span class="meta-chip">🧪 ${p.tests.length} Test Cases</span>
+  `;
+  els.stmtDesc.textContent = p.desc;
+  els.stmtInput.textContent = p.inputDesc;
+  els.stmtOutput.textContent = p.outputDesc;
+
+  els.stmtSamples.innerHTML = p.samples.map((s, idx) => `
+    <div class="sample-grid">
+      <div class="sample-box">
+        <div class="sample-box-head">
+          <span>Input ví dụ ${idx + 1}</span>
+          <button class="btn-ghost btn-xs copy-sample-btn" data-text="${encodeURIComponent(s.input)}">Copy</button>
+        </div>
+        <pre>${escapeHtml(s.input)}</pre>
+      </div>
+      <div class="sample-box">
+        <div class="sample-box-head"><span>Output ví dụ ${idx + 1}</span></div>
+        <pre>${escapeHtml(s.output)}</pre>
+      </div>
+    </div>
+  `).join('');
+
+  els.judgeCodeEditor.value = state.drafts[p.code] || `#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    // Code giải bài ${p.code}\n    \n    return 0;\n}`;
+  els.verdictCard.classList.add('hidden');
+  renderProblemList();
+}
+
+function runJudge(sampleOnly = false) {
+  const p = getCurrentProblem();
+  const code = els.judgeCodeEditor.value;
+  state.drafts[p.code] = code;
+  saveJson(STORAGE_KEY_DRAFTS, state.drafts);
+
+  const cases = sampleOnly ? p.tests.filter(t => t.isSample) : p.tests;
+  const results = [];
+  let passed = 0;
+  let totalTime = 0;
+  let finalVerdict = 'AC';
+
+  for (let i = 0; i < cases.length; i++) {
+    const tc = cases[i];
+    try {
+      const res = runCppJudge(code, tc.input);
+      totalTime += res.timeMs;
+      const gotNorm = normalizeOutput(res.stdout);
+      const expNorm = normalizeOutput(tc.output);
+      const ok = gotNorm === expNorm;
+      if (ok) passed++;
+      else if (finalVerdict === 'AC') finalVerdict = 'WA';
+      results.push({
+        idx: i + 1,
+        isSample: !!tc.isSample,
+        verdict: ok ? 'AC' : 'WA',
+        timeMs: res.timeMs,
+        input: tc.input,
+        expected: expNorm,
+        actual: gotNorm
+      });
+    } catch (err) {
+      const isTle = String(err.message).startsWith('TLE:');
+      const v = isTle ? 'TLE' : 'RE';
+      if (finalVerdict === 'AC') finalVerdict = v;
+      results.push({
+        idx: i + 1,
+        isSample: !!tc.isSample,
+        verdict: v,
+        timeMs: 0,
+        error: err.message
+      });
+    }
+  }
+
+  els.verdictCard.classList.remove('hidden');
+  els.verdictSummary.className = `verdict-summary ${finalVerdict}`;
+  const labelMap = {
+    AC: 'AC — Chính xác! Đã vượt qua toàn bộ test case',
+    WA: 'WA — Kết quả chưa đúng (Wrong Answer)',
+    TLE: 'TLE — Quá thời gian thực thi (Time Limit Exceeded)',
+    RE: 'RE — Lỗi biên dịch / chạy chương trình (Runtime Error)'
+  };
+  els.verdictSummary.innerHTML = `
+    <span>${labelMap[finalVerdict]} (${sampleOnly ? 'Test ví dụ' : 'Chấm đầy đủ'})</span>
+    <span>${passed}/${cases.length} TC · ${totalTime} ms</span>
+  `;
+
+  els.tcList.innerHTML = results.map(r => `
+    <div class="tc-row">
+      <div class="tc-row-head">
+        <span>Test Case #${r.idx} ${r.isSample ? '(Ví dụ)' : '(Ẩn)'}</span>
+        <span style="display:flex;align-items:center;gap:8px;">
+          <span style="color:#64748b;font-family:JetBrains Mono,monospace;font-size:0.75rem;">${r.timeMs} ms</span>
+          <span class="status-badge badge-${r.verdict}">${r.verdict}</span>
+        </span>
+      </div>
+      ${r.error ? `<div style="margin-top:6px;font-size:0.78rem;color:#991b1b;font-family:JetBrains Mono,monospace;">${escapeHtml(r.error)}</div>` : ''}
+      ${r.verdict === 'WA' && r.isSample ? `
+        <div class="tc-diff">
+          <div><div class="mini-label">OUTPUT ĐÚNG</div><pre>${escapeHtml(r.expected)}</pre></div>
+          <div><div class="mini-label">OUTPUT CỦA BẠN</div><pre>${escapeHtml(r.actual || '(rỗng)')}</pre></div>
+        </div>
+      ` : ''}
+    </div>
+  `).join('');
+
+  if (!sampleOnly) {
+    state.problemStatus[p.code] = finalVerdict;
+    saveJson(STORAGE_KEY_STATUS, state.problemStatus);
+    state.submissions.unshift({
+      time: new Date().toLocaleTimeString('vi-VN'),
+      code: p.code,
+      verdict: finalVerdict,
+      score: `${passed}/${cases.length}`,
+      timeMs: `${totalTime} ms`
+    });
+    state.submissions = state.submissions.slice(0, 25);
+    saveJson(STORAGE_KEY_SUBS, state.submissions);
+    renderProblemList();
+    renderSubHistory();
+  }
+}
+
+function renderSubHistory() {
+  if (!state.submissions.length) {
+    els.subHistoryBody.innerHTML = '<tr><td colspan="5" style="color:#64748b;">Chưa có bài nộp nào.</td></tr>';
+    return;
+  }
+  els.subHistoryBody.innerHTML = state.submissions.map(s => `
+    <tr>
+      <td style="font-family:JetBrains Mono,monospace;color:#64748b;">${escapeHtml(s.time)}</td>
+      <td style="font-family:JetBrains Mono,monospace;font-weight:700;color:#c92127;">${escapeHtml(s.code)}</td>
+      <td><span class="status-badge badge-${s.verdict}">${s.verdict}</span></td>
+      <td style="font-family:JetBrains Mono,monospace;">${escapeHtml(s.score)}</td>
+      <td style="font-family:JetBrains Mono,monospace;color:#475569;">${escapeHtml(s.timeMs)}</td>
+    </tr>
+  `).join('');
+}
+
+// ============================================================
+// EVENT LISTENERS
+// ============================================================
+els.modeSwitch.addEventListener('click', (e) => {
+  const btn = e.target.closest('.mode-btn');
+  if (btn) switchAppMode(btn.dataset.mode);
+});
+
 els.categoryTabs.addEventListener('click', (e) => {
   const btn = e.target.closest('.cat-tab');
-  if (!btn) return;
-  selectCategory(btn.dataset.cat);
+  if (btn) selectCategory(btn.dataset.cat);
 });
 
 els.algoSelect.addEventListener('change', () => {
@@ -431,12 +689,10 @@ els.btnApplyParams.addEventListener('click', buildCurrentAlgo);
 els.btnZoomIn.addEventListener('click', () => applyZoom(state.zoom + 0.18));
 els.btnZoomOut.addEventListener('click', () => applyZoom(state.zoom - 0.18));
 els.btnFitView.addEventListener('click', fitTreeToView);
-
 els.btnAutoFollow.addEventListener('click', () => {
   state.autoFollow = !state.autoFollow;
   els.btnAutoFollow.classList.toggle('active', state.autoFollow);
 });
-
 els.btnExpandViz.addEventListener('click', () => {
   const expanded = els.vizPanel.classList.toggle('expanded');
   els.btnExpandViz.textContent = expanded ? '✕ Thu gọn' : '⛶ Mở rộng';
@@ -444,25 +700,17 @@ els.btnExpandViz.addEventListener('click', () => {
   setTimeout(fitTreeToView, 60);
 });
 
-// Mouse wheel zoom (Ctrl/Meta + wheel zooms; normal scroll scrolls cleanly)
 els.vizCanvasWrap.addEventListener('wheel', (e) => {
   if (e.ctrlKey || e.metaKey) {
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.14 : -0.14;
-    applyZoom(state.zoom + delta);
+    applyZoom(state.zoom + (e.deltaY < 0 ? 0.14 : -0.14));
   }
 }, { passive: false });
 
-// Click-and-drag panning on canvas
 let dragState = null;
 els.vizCanvasWrap.addEventListener('mousedown', (e) => {
   if (e.target.closest('.zoom-toolbar') || e.target.closest('.viz-aux-overlay')) return;
-  dragState = {
-    x: e.clientX,
-    y: e.clientY,
-    left: els.vizCanvasWrap.scrollLeft,
-    top: els.vizCanvasWrap.scrollTop
-  };
+  dragState = { x: e.clientX, y: e.clientY, left: els.vizCanvasWrap.scrollLeft, top: els.vizCanvasWrap.scrollTop };
   els.vizCanvasWrap.classList.add('dragging');
 });
 window.addEventListener('mousemove', (e) => {
@@ -488,38 +736,81 @@ els.btnPlay.addEventListener('click', togglePlayback);
 els.btnReset.addEventListener('click', () => { stopPlayback(); state.stepIdx = 0; renderCurrentStep(); });
 els.btnPrev.addEventListener('click', () => { stopPlayback(); if (state.stepIdx > 0) { state.stepIdx--; renderCurrentStep(); } });
 els.btnNext.addEventListener('click', () => { stopPlayback(); if (state.sim && state.stepIdx < state.sim.steps.length - 1) { state.stepIdx++; renderCurrentStep(); } });
-
-els.stepSlider.addEventListener('input', () => {
-  stopPlayback();
-  state.stepIdx = Number(els.stepSlider.value);
-  renderCurrentStep();
-});
-
+els.stepSlider.addEventListener('input', () => { stopPlayback(); state.stepIdx = Number(els.stepSlider.value); renderCurrentStep(); });
 els.speedSelect.addEventListener('change', () => {
   state.speedMs = Number(els.speedSelect.value);
   if (state.timer) { stopPlayback(); togglePlayback(); }
 });
 
-els.cppTemplateSelect.addEventListener('change', () => {
-  loadCppTemplate(els.cppTemplateSelect.value);
-  executeCustomCpp();
-});
-
+els.cppTemplateSelect.addEventListener('change', () => { loadCppTemplate(els.cppTemplateSelect.value); executeCustomCpp(); });
 els.btnRunCpp.addEventListener('click', executeCustomCpp);
-
 els.cppFileInput.addEventListener('change', (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    els.cppCodeInput.value = String(reader.result || '');
-    executeCustomCpp();
-  };
-  reader.readAsText(file, 'utf-8');
+  const r = new FileReader();
+  r.onload = () => { els.cppCodeInput.value = String(r.result || ''); executeCustomCpp(); };
+  r.readAsText(file, 'utf-8');
 });
 
-// Keyboard shortcuts (ignore while typing in inputs/textareas)
+// Judge events
+els.topicPills.addEventListener('click', (e) => {
+  const btn = e.target.closest('.topic-pill');
+  if (!btn) return;
+  state.topicFilter = btn.dataset.topic;
+  renderTopicPills();
+  renderProblemList();
+});
+
+els.probSearch.addEventListener('input', () => {
+  state.searchQuery = els.probSearch.value;
+  renderProblemList();
+});
+
+els.probList.addEventListener('click', (e) => {
+  const btn = e.target.closest('.prob-item');
+  if (btn) selectProblem(btn.dataset.code);
+});
+
+els.stmtSamples.addEventListener('click', (e) => {
+  const btn = e.target.closest('.copy-sample-btn');
+  if (!btn) return;
+  const txt = decodeURIComponent(btn.dataset.text || '');
+  navigator.clipboard?.writeText(txt);
+  const old = btn.textContent;
+  btn.textContent = '✓ Đã copy';
+  setTimeout(() => { btn.textContent = old; }, 1200);
+});
+
+els.judgeCodeEditor.addEventListener('input', () => {
+  state.drafts[state.currentProblemCode] = els.judgeCodeEditor.value;
+  saveJson(STORAGE_KEY_DRAFTS, state.drafts);
+});
+
+els.judgeFileInput.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    els.judgeCodeEditor.value = String(r.result || '');
+    state.drafts[state.currentProblemCode] = els.judgeCodeEditor.value;
+    saveJson(STORAGE_KEY_DRAFTS, state.drafts);
+  };
+  r.readAsText(file, 'utf-8');
+});
+
+els.btnRunSample.addEventListener('click', () => runJudge(true));
+els.btnSubmitJudge.addEventListener('click', () => runJudge(false));
+els.btnVisualizeSubmission.addEventListener('click', () => {
+  const p = getCurrentProblem();
+  els.cppCodeInput.value = els.judgeCodeEditor.value;
+  els.cppStdinInput.value = p.samples[0]?.input || '';
+  switchAppMode('viz');
+  selectCategory('cpp');
+});
+
+// Keyboard shortcuts (Visualizer mode only)
 document.addEventListener('keydown', (e) => {
+  if (state.appMode !== 'viz') return;
   const tag = document.activeElement?.tagName;
   if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
   if (e.code === 'Space') { e.preventDefault(); togglePlayback(); }
@@ -537,5 +828,5 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Boot on Sinh Tổ Hợp C(4, 3)
+// Boot
 selectCategory('backtrack');

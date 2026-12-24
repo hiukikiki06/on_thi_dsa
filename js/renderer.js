@@ -1,4 +1,4 @@
-// SVG Renderer for Trees, Graphs+Trees, Stacks, and DP tables
+// SVG Renderer for Trees, Graphs+Trees, Stacks, and DP tables (Light Mode PTIT Theme)
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -14,38 +14,32 @@ function el(tag, attrs = {}, parent = null) {
 function createDefs(svg) {
   const defs = el('defs', {}, svg);
 
-  // Cyan active glow
-  const fCyan = el('filter', { id: 'glowCyan', x: '-60%', y: '-60%', width: '220%', height: '220%' }, defs);
-  el('feGaussianBlur', { stdDeviation: '6', result: 'blur' }, fCyan);
-  const mCyan = el('feMerge', {}, fCyan);
-  el('feMergeNode', { in: 'blur' }, mCyan);
-  el('feMergeNode', { in: 'SourceGraphic' }, mCyan);
+  // Soft blue active shadow
+  const fCyan = el('filter', { id: 'glowCyan', x: '-40%', y: '-40%', width: '180%', height: '180%' }, defs);
+  el('feDropShadow', { dx: '0', dy: '3', stdDeviation: '4', 'flood-color': '#2563eb', 'flood-opacity': '0.35' }, fCyan);
 
-  // Green leaf glow
+  // Soft green leaf shadow
   const fGreen = el('filter', { id: 'glowGreen', x: '-40%', y: '-40%', width: '180%', height: '180%' }, defs);
-  el('feGaussianBlur', { stdDeviation: '4', result: 'blur' }, fGreen);
-  const mGreen = el('feMerge', {}, fGreen);
-  el('feMergeNode', { in: 'blur' }, mGreen);
-  el('feMergeNode', { in: 'SourceGraphic' }, mGreen);
+  el('feDropShadow', { dx: '0', dy: '3', stdDeviation: '4', 'flood-color': '#16a34a', 'flood-opacity': '0.32' }, fGreen);
 
-  // Yellow arrow marker
+  // Amber arrow marker (return / backtrack)
   const mkYellow = el('marker', {
     id: 'arrowYellow', viewBox: '0 0 10 10', refX: '8', refY: '5',
     markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse'
   }, defs);
-  el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#facc15' }, mkYellow);
+  el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#d97706' }, mkYellow);
 
-  // Cyan arrow marker
+  // Blue arrow marker
   const mkCyan = el('marker', {
     id: 'arrowCyan', viewBox: '0 0 10 10', refX: '8', refY: '5',
     markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse'
   }, defs);
-  el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#38bdf8' }, mkCyan);
+  el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#2563eb' }, mkCyan);
 
   // Active node gradient
   const gradActive = el('radialGradient', { id: 'gradActive', cx: '35%', cy: '30%', r: '75%' }, defs);
-  el('stop', { offset: '0%', 'stop-color': '#38bdf8' }, gradActive);
-  el('stop', { offset: '100%', 'stop-color': '#0369a1' }, gradActive);
+  el('stop', { offset: '0%', 'stop-color': '#3b82f6' }, gradActive);
+  el('stop', { offset: '100%', 'stop-color': '#1d4ed8' }, gradActive);
 
   // Leaf gradient
   const gradLeaf = el('linearGradient', { id: 'gradLeaf', x1: '0%', y1: '0%', x2: '0%', y2: '100%' }, defs);
@@ -54,8 +48,8 @@ function createDefs(svg) {
 
   // Memo gradient
   const gradMemo = el('radialGradient', { id: 'gradMemo', cx: '35%', cy: '30%', r: '75%' }, defs);
-  el('stop', { offset: '0%', 'stop-color': '#a78bfa' }, gradMemo);
-  el('stop', { offset: '100%', 'stop-color': '#5b21b6' }, gradMemo);
+  el('stop', { offset: '0%', 'stop-color': '#8b5cf6' }, gradMemo);
+  el('stop', { offset: '100%', 'stop-color': '#6d28d9' }, gradMemo);
 }
 
 /**
@@ -98,7 +92,7 @@ function layoutTree(nodes, edges, opts = {}) {
   const ySpacing = opts.ySpacing || 124;
   const padLeft = opts.padLeft || 118;
   const padRight = opts.padRight || 52;
-  const padTop = opts.padTop || 56;
+  const padTop = opts.padTop || 58;
   const padBottom = opts.padBottom || 68;
 
   const subWidth = new Map();
@@ -196,7 +190,7 @@ export function renderTree(svg, treeData, step, options = {}) {
     const y = layout.padTop + d * layout.ySpacing;
     el('line', {
       x1: 92, y1: y, x2: layout.width - 24, y2: y,
-      stroke: 'rgba(120, 150, 195, 0.14)',
+      stroke: 'rgba(100, 116, 139, 0.2)',
       'stroke-width': 1,
       'stroke-dasharray': '4 5'
     }, guidesG);
@@ -208,7 +202,6 @@ export function renderTree(svg, treeData, step, options = {}) {
     t.textContent = lblText;
   }
 
-  // Group edges by parent to stagger pill labels nicely when branching wide
   const edgeIndexByParent = new Map();
   const edgeCountByParent = new Map();
   for (const e of edges) {
@@ -232,12 +225,11 @@ export function renderTree(svg, treeData, step, options = {}) {
     el('line', {
       x1: p1.x, y1: p1.y,
       x2: p2.x, y2: p2.y,
-      stroke: isEdgeActive ? '#38bdf8' : isEdgeVisited ? 'rgba(96, 165, 250, 0.48)' : 'rgba(100, 125, 165, 0.25)',
-      'stroke-width': isEdgeActive ? 2.6 : 1.5
+      stroke: isEdgeActive ? '#2563eb' : isEdgeVisited ? '#60a5fa' : '#cbd5e1',
+      'stroke-width': isEdgeActive ? 2.6 : 1.6
     }, edgesG);
 
     if (e.label) {
-      // Stagger pills along the edge when a parent has 3+ children so they never collide
       const tPos = siblingCount >= 4
         ? 0.46 + (idx % 3) * 0.14
         : siblingCount === 3
@@ -249,20 +241,20 @@ export function renderTree(svg, treeData, step, options = {}) {
       const w = Math.max(shortLbl.length * 6.8 + 14, 38);
       el('rect', {
         x: mx - w / 2, y: my - 9.5, width: w, height: 19, rx: 5,
-        fill: isEdgeActive ? '#0c2b4a' : '#0f1a2e',
-        stroke: isEdgeActive ? '#38bdf8' : 'rgba(100, 130, 175, 0.3)',
+        fill: isEdgeActive ? '#dbeafe' : '#f8fafc',
+        stroke: isEdgeActive ? '#2563eb' : '#cbd5e1',
         'stroke-width': 1
       }, edgesG);
       const lt = el('text', {
         x: mx, y: my + 3.8, 'text-anchor': 'middle', class: 'svg-edge-pill-text',
-        fill: isEdgeActive ? '#bae6fd' : '#a5bcdc',
+        fill: isEdgeActive ? '#1d4ed8' : '#334155',
         'font-size': '10.5'
       }, edgesG);
       lt.textContent = shortLbl;
     }
   }
 
-  // 3. Curved yellow dashed return arrow (Backtracking)
+  // 3. Curved amber dashed return arrow (Backtracking)
   if (returnArrow) {
     const pFrom = layout.pos.get(returnArrow.from);
     const pTo = layout.pos.get(returnArrow.to);
@@ -276,7 +268,7 @@ export function renderTree(svg, treeData, step, options = {}) {
       el('path', {
         d: `M ${pFrom.x + curveSign * 14} ${pFrom.y - 16} Q ${cx} ${cy} ${pTo.x + curveSign * ((mTo?.w || 46) / 2 + 4)} ${pTo.y + 8}`,
         fill: 'none',
-        stroke: '#facc15',
+        stroke: '#d97706',
         'stroke-width': 2.4,
         'stroke-dasharray': '6 5',
         'marker-end': 'url(#arrowYellow)'
@@ -292,7 +284,7 @@ export function renderTree(svg, treeData, step, options = {}) {
     }
   }
 
-  // 4. Nodes (circle, green leaf pill, or width-fitted capsule for long labels)
+  // 4. Nodes
   const nodesG = el('g', { class: 'tree-nodes' }, svg);
   for (const n of nodes) {
     const p = layout.pos.get(n.id);
@@ -308,45 +300,45 @@ export function renderTree(svg, treeData, step, options = {}) {
 
     if (m.shape === 'pill' || m.shape === 'capsule') {
       const rx = m.shape === 'capsule' ? 17 : 9;
-      let fill = '#111d33';
-      let stroke = '#2c4268';
-      let textFill = '#94a3b8';
+      let fill = '#ffffff';
+      let stroke = '#cbd5e1';
+      let textFill = '#334155';
 
       if (m.shape === 'pill' && isLeafDone) {
-        fill = isActive ? 'url(#gradLeaf)' : '#14532d';
-        stroke = '#22c55e';
-        textFill = '#ecfdf5';
+        fill = isActive ? 'url(#gradLeaf)' : '#dcfce7';
+        stroke = '#16a34a';
+        textFill = isActive ? '#ffffff' : '#14532d';
       } else if (isActive) {
         fill = isMemo ? 'url(#gradMemo)' : 'url(#gradActive)';
-        stroke = isMemo ? '#c4b5fd' : '#7dd3fc';
+        stroke = isMemo ? '#6d28d9' : '#1d4ed8';
         textFill = '#ffffff';
       } else if (isMemo) {
-        fill = '#2e1065';
-        stroke = '#a78bfa';
-        textFill = '#ede9fe';
+        fill = '#ede9fe';
+        stroke = '#7c3aed';
+        textFill = '#4c1d95';
       } else if (isLeafDone) {
-        fill = '#14532d';
-        stroke = '#22c55e';
-        textFill = '#dcfce7';
+        fill = '#dcfce7';
+        stroke = '#16a34a';
+        textFill = '#14532d';
       } else if (isVisited) {
-        fill = '#152541';
-        stroke = '#4f74a8';
-        textFill = '#dbeafe';
+        fill = '#eff6ff';
+        stroke = '#60a5fa';
+        textFill = '#1e3a8a';
       }
 
       if (isActive) {
         el('rect', {
           x: -m.w / 2 - 5, y: -m.h / 2 - 5, width: m.w + 10, height: m.h + 10, rx: rx + 4,
-          fill: isLeafDone ? 'rgba(34, 197, 94, 0.14)' : 'rgba(56, 189, 248, 0.16)',
-          stroke: isLeafDone ? 'rgba(34, 197, 94, 0.45)' : 'rgba(56, 189, 248, 0.45)',
-          'stroke-width': 1.4
+          fill: isLeafDone ? 'rgba(22, 163, 74, 0.14)' : 'rgba(37, 99, 235, 0.14)',
+          stroke: isLeafDone ? 'rgba(22, 163, 74, 0.4)' : 'rgba(37, 99, 235, 0.4)',
+          'stroke-width': 1.5
         }, g);
       }
 
       el('rect', {
         x: -m.w / 2, y: -m.h / 2, width: m.w, height: m.h, rx,
         fill, stroke,
-        'stroke-width': isActive ? 2.5 : 1.5,
+        'stroke-width': isActive ? 2.4 : 1.6,
         filter: isActive ? (isLeafDone ? 'url(#glowGreen)' : 'url(#glowCyan)') : undefined
       }, g);
 
@@ -361,38 +353,43 @@ export function renderTree(svg, treeData, step, options = {}) {
       if (isActive) {
         el('circle', {
           cx: 0, cy: 0, r: r + 7,
-          fill: 'rgba(56, 189, 248, 0.16)',
-          stroke: 'rgba(56, 189, 248, 0.45)',
+          fill: 'rgba(37, 99, 235, 0.14)',
+          stroke: 'rgba(37, 99, 235, 0.42)',
           'stroke-width': 1.5
         }, g);
       }
 
-      let fill = '#111c30';
-      let stroke = '#2b4166';
+      let fill = '#ffffff';
+      let stroke = '#cbd5e1';
+      let textFill = '#334155';
       if (isActive) {
         fill = isMemo ? 'url(#gradMemo)' : 'url(#gradActive)';
-        stroke = isMemo ? '#c4b5fd' : '#7dd3fc';
+        stroke = isMemo ? '#6d28d9' : '#1d4ed8';
+        textFill = '#ffffff';
       } else if (isMemo) {
-        fill = '#2e1065';
-        stroke = '#a78bfa';
+        fill = '#ede9fe';
+        stroke = '#7c3aed';
+        textFill = '#4c1d95';
       } else if (isLeafDone) {
-        fill = '#14532d';
-        stroke = '#22c55e';
+        fill = '#dcfce7';
+        stroke = '#16a34a';
+        textFill = '#14532d';
       } else if (isVisited) {
-        fill = '#152541';
-        stroke = '#4f74a8';
+        fill = '#eff6ff';
+        stroke = '#60a5fa';
+        textFill = '#1e3a8a';
       }
 
       el('circle', {
         cx: 0, cy: 0, r,
         fill, stroke,
-        'stroke-width': isActive ? 2.6 : 1.6,
+        'stroke-width': isActive ? 2.5 : 1.6,
         filter: isActive ? 'url(#glowCyan)' : undefined
       }, g);
 
       const txt = el('text', {
         x: 0, y: 4.5, 'text-anchor': 'middle', class: 'svg-node-text',
-        fill: isActive ? '#ffffff' : isVisited ? '#dbeafe' : '#8ea3c4',
+        fill: textFill,
         'font-size': '12.5'
       }, g);
       txt.textContent = n.label;
@@ -401,7 +398,7 @@ export function renderTree(svg, treeData, step, options = {}) {
     if (n.sublabel) {
       const st = el('text', {
         x: 0, y: m.h / 2 + 14, 'text-anchor': 'middle', class: 'svg-node-sub',
-        fill: isActive ? '#7dd3fc' : '#64748b'
+        fill: isActive ? '#1d4ed8' : '#64748b'
       }, g);
       st.textContent = n.sublabel;
     }
@@ -433,16 +430,14 @@ export function renderGraphAndTree(svg, data, step) {
   const activeEdge = step?.activeEdge || null;
   const returnArrow = step?.returnArrow || null;
 
-  // Panel headers
-  const hLeft = el('text', { x: 225, y: 28, 'text-anchor': 'middle', fill: '#7dd3fc', 'font-size': '13', 'font-weight': '700', 'font-family': 'Inter, sans-serif' }, svg);
+  const hLeft = el('text', { x: 225, y: 28, 'text-anchor': 'middle', fill: '#1d4ed8', 'font-size': '13', 'font-weight': '700', 'font-family': 'Inter, sans-serif' }, svg);
   hLeft.textContent = 'ĐỒ THỊ G = (V, E)';
 
-  el('line', { x1: 455, y1: 20, x2: 455, y2: 410, stroke: 'rgba(100,130,175,0.22)', 'stroke-dasharray': '5 5' }, svg);
+  el('line', { x1: 455, y1: 20, x2: 455, y2: 410, stroke: '#cbd5e1', 'stroke-dasharray': '5 5' }, svg);
 
-  const hRight = el('text', { x: 688, y: 28, 'text-anchor': 'middle', fill: '#86efac', 'font-size': '13', 'font-weight': '700', 'font-family': 'Inter, sans-serif' }, svg);
+  const hRight = el('text', { x: 688, y: 28, 'text-anchor': 'middle', fill: '#15803d', 'font-size': '13', 'font-weight': '700', 'font-family': 'Inter, sans-serif' }, svg);
   hRight.textContent = data.treeTitle || 'CÂY DUYỆT';
 
-  // Graph side
   const gPos = new Map(graphNodes.map(n => [n.id, n]));
   const gg = el('g', {}, svg);
   for (const e of graphEdges) {
@@ -452,7 +447,7 @@ export function renderGraphAndTree(svg, data, step) {
     const isAct = activeEdge && ((activeEdge.from === e.from && activeEdge.to === e.to) || (activeEdge.from === e.to && activeEdge.to === e.from));
     el('line', {
       x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-      stroke: isAct ? '#38bdf8' : 'rgba(120, 145, 185, 0.35)',
+      stroke: isAct ? '#2563eb' : '#94a3b8',
       'stroke-width': isAct ? 3 : 1.7
     }, gg);
   }
@@ -464,23 +459,22 @@ export function renderGraphAndTree(svg, data, step) {
     const ng = el('g', { transform: `translate(${n.x}, ${n.y})` }, gg);
     el('circle', {
       cx: 0, cy: 0, r: 22,
-      fill: isAct ? 'url(#gradActive)' : isDone ? '#14532d' : isVis ? '#1d3557' : '#111c30',
-      stroke: isAct ? '#7dd3fc' : isDone ? '#22c55e' : isVis ? '#60a5fa' : '#2b4166',
-      'stroke-width': isAct ? 2.8 : 1.7,
+      fill: isAct ? 'url(#gradActive)' : isDone ? '#dcfce7' : isVis ? '#eff6ff' : '#ffffff',
+      stroke: isAct ? '#1d4ed8' : isDone ? '#16a34a' : isVis ? '#3b82f6' : '#94a3b8',
+      'stroke-width': isAct ? 2.6 : 1.7,
       filter: isAct ? 'url(#glowCyan)' : undefined
     }, ng);
-    const t = el('text', { x: 0, y: 5, 'text-anchor': 'middle', class: 'svg-node-text', fill: isAct ? '#fff' : '#dbeafe' }, ng);
+    const t = el('text', { x: 0, y: 5, 'text-anchor': 'middle', class: 'svg-node-text', fill: isAct ? '#fff' : '#0f172a' }, ng);
     t.textContent = n.label;
   }
 
-  // Right Spanning Tree side (filter visible edges up to current step)
   const visibleTreeIds = new Set(step?.visibleTreeNodes || visitedSet);
   const tNodes = treeNodes.filter(n => visibleTreeIds.has(n.id));
   const tEdges = treeEdges.filter(e => visibleTreeIds.has(e.from) && visibleTreeIds.has(e.to));
 
   if (tNodes.length > 0) {
     const tLayout = layoutTree(tNodes, tEdges, {
-      padLeft: 500, padRight: 40, padTop: 72, padBottom: 46, xSpacing: 76, ySpacing: 84
+      padLeft: 500, padRight: 40, padTop: 72, padBottom: 46, siblingGap: 26, ySpacing: 84
     });
     const tg = el('g', {}, svg);
     for (const e of tEdges) {
@@ -490,7 +484,7 @@ export function renderGraphAndTree(svg, data, step) {
       const isAct = activeEdge && activeEdge.from === e.from && activeEdge.to === e.to;
       el('line', {
         x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
-        stroke: isAct ? '#38bdf8' : 'rgba(34, 197, 94, 0.55)',
+        stroke: isAct ? '#2563eb' : '#22c55e',
         'stroke-width': isAct ? 2.6 : 1.8
       }, tg);
     }
@@ -503,7 +497,7 @@ export function renderGraphAndTree(svg, data, step) {
         const cy = (p1.y + p2.y) / 2;
         el('path', {
           d: `M ${p1.x + 12} ${p1.y - 8} Q ${cx} ${cy} ${p2.x + 22} ${p2.y + 6}`,
-          fill: 'none', stroke: '#facc15', 'stroke-width': 2.2,
+          fill: 'none', stroke: '#d97706', 'stroke-width': 2.2,
           'stroke-dasharray': '5 4', 'marker-end': 'url(#arrowYellow)'
         }, tg);
       }
@@ -517,12 +511,12 @@ export function renderGraphAndTree(svg, data, step) {
       const ng = el('g', { transform: `translate(${p.x}, ${p.y})` }, tg);
       el('circle', {
         cx: 0, cy: 0, r: 20,
-        fill: isAct ? 'url(#gradActive)' : isDone ? '#14532d' : '#152541',
-        stroke: isAct ? '#7dd3fc' : isDone ? '#22c55e' : '#38bdf8',
+        fill: isAct ? 'url(#gradActive)' : isDone ? '#dcfce7' : '#eff6ff',
+        stroke: isAct ? '#1d4ed8' : isDone ? '#16a34a' : '#2563eb',
         'stroke-width': isAct ? 2.5 : 1.6,
         filter: isAct ? 'url(#glowCyan)' : undefined
       }, ng);
-      const t = el('text', { x: 0, y: 5, 'text-anchor': 'middle', class: 'svg-node-text', fill: '#fff' }, ng);
+      const t = el('text', { x: 0, y: 5, 'text-anchor': 'middle', class: 'svg-node-text', fill: isAct ? '#fff' : '#0f172a' }, ng);
       t.textContent = n.label;
     }
   }
@@ -544,9 +538,8 @@ export function renderStackView(svg, data, step) {
   const stackItems = step?.stack || [];
   const stackAction = step?.stackAction || '';
 
-  // Expression boxes across the top
   const startX = Math.max(80, (width - expr.length * 46) / 2);
-  const lbl = el('text', { x: width / 2, y: 40, 'text-anchor': 'middle', fill: '#94a3b8', 'font-size': '12.5', 'font-weight': '600', 'font-family': 'Inter, sans-serif' }, svg);
+  const lbl = el('text', { x: width / 2, y: 40, 'text-anchor': 'middle', fill: '#475569', 'font-size': '12.5', 'font-weight': '600', 'font-family': 'Inter, sans-serif' }, svg);
   lbl.textContent = 'BIỂU THỨC ĐẦU VÀO (DUYỆT TỪ TRÁI SANG PHẢI)';
 
   for (let i = 0; i < expr.length; i++) {
@@ -556,37 +549,36 @@ export function renderStackView(svg, data, step) {
     const isDone = i < cursor;
     el('rect', {
       x, y: 58, width: 38, height: 42, rx: 8,
-      fill: isCur ? 'rgba(14,165,233,0.28)' : isDone ? 'rgba(20,83,45,0.28)' : '#0f1a2e',
-      stroke: isCur ? '#38bdf8' : isDone ? '#22c55e' : '#2b4166',
-      'stroke-width': isCur ? 2.4 : 1.3,
+      fill: isCur ? '#dbeafe' : isDone ? '#dcfce7' : '#ffffff',
+      stroke: isCur ? '#2563eb' : isDone ? '#16a34a' : '#cbd5e1',
+      'stroke-width': isCur ? 2.4 : 1.4,
       filter: isCur ? 'url(#glowCyan)' : undefined
     }, svg);
     const t = el('text', {
       x: x + 19, y: 85, 'text-anchor': 'middle', 'font-family': 'JetBrains Mono, monospace',
-      'font-size': '18', 'font-weight': '700', fill: isCur ? '#fff' : isDone ? '#86efac' : '#cbd5e1'
+      'font-size': '18', 'font-weight': '700', fill: isCur ? '#1d4ed8' : isDone ? '#15803d' : '#334155'
     }, svg);
     t.textContent = ch;
     const idx = el('text', {
       x: x + 19, y: 116, 'text-anchor': 'middle', 'font-family': 'JetBrains Mono, monospace',
-      'font-size': '10', fill: '#5d7396'
+      'font-size': '10', fill: '#64748b'
     }, svg);
     idx.textContent = String(i);
   }
 
-  // Vertical Stack container
   const sx = width / 2 - 90;
   const baseY = 372;
   const sw = 180;
   const maxH = 220;
 
-  const stTitle = el('text', { x: width / 2, y: 152, 'text-anchor': 'middle', fill: '#7dd3fc', 'font-size': '13', 'font-weight': '700', 'font-family': 'Inter, sans-serif' }, svg);
+  const stTitle = el('text', { x: width / 2, y: 152, 'text-anchor': 'middle', fill: '#1d4ed8', 'font-size': '13', 'font-weight': '700', 'font-family': 'Inter, sans-serif' }, svg);
   stTitle.textContent = 'NGĂN XẾP (STACK - LIFO)';
 
   el('path', {
     d: `M ${sx} ${baseY - maxH} L ${sx} ${baseY} L ${sx + sw} ${baseY} L ${sx + sw} ${baseY - maxH}`,
-    fill: 'rgba(10, 18, 34, 0.7)',
-    stroke: '#38bdf8',
-    'stroke-width': 2.4
+    fill: '#f8fafc',
+    stroke: '#2563eb',
+    'stroke-width': 2.5
   }, svg);
 
   const itemH = 38;
@@ -595,8 +587,8 @@ export function renderStackView(svg, data, step) {
     const iy = baseY - 8 - (idx + 1) * (itemH + 5);
     el('rect', {
       x: sx + 12, y: iy, width: sw - 24, height: itemH, rx: 8,
-      fill: isTop ? (stackAction === 'pop' ? '#7f1d1d' : 'url(#gradActive)') : '#172846',
-      stroke: isTop ? (stackAction === 'pop' ? '#f43f5e' : '#7dd3fc') : '#385785',
+      fill: isTop ? (stackAction === 'pop' ? '#fee2e2' : 'url(#gradActive)') : '#e2e8f0',
+      stroke: isTop ? (stackAction === 'pop' ? '#dc2626' : '#1d4ed8') : '#94a3b8',
       'stroke-width': isTop ? 2.2 : 1.3,
       filter: isTop ? 'url(#glowCyan)' : undefined
     }, svg);
@@ -604,7 +596,7 @@ export function renderStackView(svg, data, step) {
     const t = el('text', {
       x: width / 2, y: iy + 24, 'text-anchor': 'middle',
       'font-family': 'JetBrains Mono, monospace', 'font-size': '15', 'font-weight': '700',
-      fill: '#ffffff'
+      fill: isTop ? (stackAction === 'pop' ? '#991b1b' : '#ffffff') : '#1e293b'
     }, svg);
     t.textContent = String(item);
 
@@ -612,7 +604,7 @@ export function renderStackView(svg, data, step) {
       const topLbl = el('text', {
         x: sx + sw + 18, y: iy + 24,
         'font-family': 'JetBrains Mono, monospace', 'font-size': '12', 'font-weight': '700',
-        fill: '#facc15'
+        fill: '#d97706'
       }, svg);
       topLbl.textContent = '← TOP';
     }
@@ -621,15 +613,12 @@ export function renderStackView(svg, data, step) {
   if (stackItems.length === 0) {
     const emptyTxt = el('text', {
       x: width / 2, y: baseY - 30, 'text-anchor': 'middle',
-      'font-family': 'JetBrains Mono, monospace', 'font-size': '12.5', fill: '#4f6587'
+      'font-family': 'JetBrains Mono, monospace', 'font-size': '12.5', fill: '#94a3b8'
     }, svg);
     emptyTxt.textContent = '(rỗng)';
   }
 }
 
-/**
- * Render optional DP table inside the auxiliary overlay div.
- */
 export function renderAuxDPTable(container, dpTable) {
   if (!dpTable) {
     container.classList.add('hidden');

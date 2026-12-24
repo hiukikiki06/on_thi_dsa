@@ -675,7 +675,25 @@ function formatVal(v) {
 /**
  * Compile and trace C++ source code with given stdin text.
  */
-export function runCppTrace(sourceCode, stdinText = '') {
+export function runCppJudge(sourceCode, stdinText = '') {
+  const res = runCppTrace(sourceCode, stdinText, { judgeMode: true });
+  return {
+    stdout: res.rawOutput,
+    timeMs: res.timeMs,
+    truncated: res.truncated
+  };
+}
+
+export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
+  const judgeMode = !!opts.judgeMode;
+  const maxSteps = judgeMode ? 0 : MAX_STEPS;
+  const maxDepth = judgeMode ? 400 : MAX_DEPTH;
+  const maxLoopIters = judgeMode ? 150000 : MAX_LOOP_ITERS;
+  const timeLimitMs = judgeMode ? 1800 : 4000;
+  const startTime = Date.now();
+  let opCount = 0;
+  let rawOutput = '';
+
   const rawLines = sourceCode.split('\n');
   const preprocessed = stripCommentsAndDirectives(sourceCode);
   const tokens = tokenize(preprocessed);
@@ -732,7 +750,8 @@ export function runCppTrace(sourceCode, stdinText = '') {
   }
 
   function pushStep(line, title, desc, extra = {}) {
-    if (steps.length >= MAX_STEPS) {
+    if (judgeMode) return;
+    if (steps.length >= maxSteps) {
       truncated = true;
       return;
     }
@@ -847,7 +866,10 @@ export function runCppTrace(sourceCode, stdinText = '') {
 
   function evalExpr(expr, scopes) {
     if (!expr) return 0;
-    if (steps.length >= MAX_STEPS) { truncated = true; return 0; }
+    if (++opCount % 1024 === 0 && Date.now() - startTime > timeLimitMs) {
+      throw new Error('TLE: Quá thời gian thực thi cho phép (1.8s).');
+    }
+    if (!judgeMode && steps.length >= maxSteps) { truncated = true; return 0; }
 
     switch (expr.kind) {
       case 'lit': return expr.value;
@@ -958,6 +980,11 @@ export function runCppTrace(sourceCode, stdinText = '') {
         if (m === 'size' || m === 'length') return obj instanceof Map ? obj.size : (obj?.length ?? 0);
         if (m === 'empty') return obj instanceof Map ? (obj.size === 0 ? 1 : 0) : ((!obj || obj.length === 0) ? 1 : 0);
         if (m === 'clear') { if (obj instanceof Map) obj.clear(); else if (Array.isArray(obj)) obj.length = 0; return 0; }
+        if (m === 'substr' && typeof obj === 'string') {
+          const st = Math.max(0, Math.trunc(args[0] || 0));
+          const len = args.length > 1 ? Math.trunc(args[1]) : obj.length;
+          return obj.substr(st, len);
+        }
         if (m === 'count' || m === 'find') {
           if (obj instanceof Map) return obj.has(args[0]) ? 1 : 0;
         }
@@ -971,6 +998,18 @@ export function runCppTrace(sourceCode, stdinText = '') {
         if (expr.name === 'sqrt') return Math.sqrt(args[0]);
         if (expr.name === 'pow') return Math.pow(args[0], args[1]);
         if (expr.name === 'to_string') return String(args[0]);
+        if (expr.name === 'stoi' || expr.name === 'stoll' || expr.name === 'atoi') return parseInt(args[0], 10) || 0;
+        if (expr.name === 'isdigit') return /^[0-9]$/.test(String(args[0])) ? 1 : 0;
+        if (expr.name === 'isalpha') return /^[A-Za-z]$/.test(String(args[0])) ? 1 : 0;
+        if (expr.name === 'isupper') return /^[A-Z]$/.test(String(args[0])) ? 1 : 0;
+        if (expr.name === 'islower') return /^[a-z]$/.test(String(args[0])) ? 1 : 0;
+        if (expr.name === 'toupper') return String(args[0]).toUpperCase();
+        if (expr.name === 'tolower') return String(args[0]).toLowerCase();
+        if (expr.name === 'gcd' || expr.name === '__gcd') {
+          let a = Math.abs(Math.trunc(args[0])), b = Math.abs(Math.trunc(args[1]));
+          while (b) { const t = a % b; a = b; b = t; }
+          return a;
+        }
         if (expr.name === 'swap' && expr.args.length === 2) {
           const r1 = readLValRef(expr.args[0], scopes);
           const r2 = readLValRef(expr.args[1], scopes);
@@ -1007,9 +1046,10 @@ export function runCppTrace(sourceCode, stdinText = '') {
   }
 
   function execStmt(stmt, scopes) {
-    if (!stmt || steps.length >= MAX_STEPS) {
-      if (steps.length >= MAX_STEPS) truncated = true;
-      return;
+    if (!stmt) return;
+    if (!judgeMode && steps.length >= maxSteps) { truncated = true; return; }
+    if (++opCount % 1024 === 0 && Date.now() - startTime > timeLimitMs) {
+      throw new Error('TLE: Quá thời gian thực thi cho phép (1.8s).');
     }
 
     switch (stmt.kind) {
@@ -1046,7 +1086,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
           }
           let iter = 0;
           while (!stmt.cond || evalExpr(stmt.cond, scopes)) {
-            if (++iter > MAX_LOOP_ITERS || steps.length >= MAX_STEPS) { truncated = true; break; }
+            if (++iter > maxLoopIters || (!judgeMode && steps.length >= maxSteps)) { truncated = true; break; }
             try {
               execStmt(stmt.body, scopes);
             } catch (sig) {
@@ -1064,7 +1104,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
       case 'while': {
         let iter = 0;
         while (evalExpr(stmt.cond, scopes)) {
-          if (++iter > MAX_LOOP_ITERS || steps.length >= MAX_STEPS) { truncated = true; break; }
+          if (++iter > maxLoopIters || (!judgeMode && steps.length >= maxSteps)) { truncated = true; break; }
           try {
             execStmt(stmt.body, scopes);
           } catch (sig) {
@@ -1100,40 +1140,45 @@ export function runCppTrace(sourceCode, stdinText = '') {
         for (const p of stmt.parts) {
           const val = evalExpr(p, scopes);
           const s = String(val);
-          if (s.includes('\n')) {
-            const chunks = s.split('\n');
-            currentLineOut += chunks[0];
-            if (currentLineOut.trim()) {
-              output.push(currentLineOut.trim());
-              flushed = true;
+          rawOutput += s;
+          if (!judgeMode) {
+            if (s.includes('\n')) {
+              const chunks = s.split('\n');
+              currentLineOut += chunks[0];
+              if (currentLineOut.trim()) {
+                output.push(currentLineOut.trim());
+                flushed = true;
+              }
+              currentLineOut = chunks.slice(1).join(' ');
+            } else {
+              currentLineOut += s;
             }
-            currentLineOut = chunks.slice(1).join(' ');
-          } else {
-            currentLineOut += s;
           }
         }
-        const curNodeId = callStack.length ? callStack[callStack.length - 1] : null;
-        if (curNodeId && flushed) {
-          doneLeaves.add(curNodeId);
-          const nObj = treeNodes.find(n => n.id === curNodeId);
-          if (nObj && !nObj.isLeaf && callStack.length >= 2) {
-            nObj.isLeaf = true;
-            nObj.label = output[output.length - 1];
+        if (!judgeMode) {
+          const curNodeId = callStack.length ? callStack[callStack.length - 1] : null;
+          if (curNodeId && flushed) {
+            doneLeaves.add(curNodeId);
+            const nObj = treeNodes.find(n => n.id === curNodeId);
+            if (nObj && !nObj.isLeaf && callStack.length >= 2) {
+              nObj.isLeaf = true;
+              nObj.label = output[output.length - 1];
+            }
           }
+          pushStep(
+            stmt.line,
+            `In kết quả: ${output[output.length - 1] ?? currentLineOut.trim()}`,
+            `Thực hiện lệnh <code>cout</code> xuất nghiệm ra màn hình.`,
+            { activeNode: curNodeId }
+          );
         }
-        pushStep(
-          stmt.line,
-          `In kết quả: ${output[output.length - 1] ?? currentLineOut.trim()}`,
-          `Thực hiện lệnh <code>cout</code> xuất nghiệm ra màn hình.`,
-          { activeNode: curNodeId }
-        );
         return;
       }
     }
   }
 
   function callFunction(fn, args, callLine) {
-    if (callStack.length >= MAX_DEPTH) {
+    if (callStack.length >= maxDepth) {
       truncated = true;
       return 0;
     }
@@ -1145,22 +1190,23 @@ export function runCppTrace(sourceCode, stdinText = '') {
     const label = `${fn.name}(${argLabel})`;
     const depth = callStack.length;
 
-    treeNodes.push({
-      id: nodeId,
-      label,
-      sublabel: isMain ? 'Bắt đầu' : `d=${depth}`,
-      depth,
-      isLeaf: false
-    });
-    if (parentId) {
-      treeEdges.push({
-        from: parentId,
-        to: nodeId,
-        label: args.length ? `${fn.params[0]?.name || ''}=${formatVal(args[0])}` : ''
+    if (!judgeMode) {
+      treeNodes.push({
+        id: nodeId,
+        label,
+        sublabel: isMain ? 'Bắt đầu' : `d=${depth}`,
+        depth,
+        isLeaf: false
       });
+      if (parentId) {
+        treeEdges.push({
+          from: parentId,
+          to: nodeId,
+          label: args.length ? `${fn.params[0]?.name || ''}=${formatVal(args[0])}` : ''
+        });
+      }
+      visitedNodes.add(nodeId);
     }
-
-    visitedNodes.add(nodeId);
     callStack.push(nodeId);
 
     const fnScope = new Map();
@@ -1168,23 +1214,25 @@ export function runCppTrace(sourceCode, stdinText = '') {
     fn.params.forEach((p, idx) => {
       const val = args[idx] !== undefined ? args[idx] : 0;
       fnScope.set(p.name, val);
-      localChips.push({ name: p.name, value: formatVal(val) });
+      if (!judgeMode) localChips.push({ name: p.name, value: formatVal(val) });
     });
 
     const scopes = [globalEnv, fnScope];
-    pushStep(
-      fn.line,
-      `Gọi hàm ${label}`,
-      parentId
-        ? `Đi sâu từ node cha xuống tầng <strong>${depth + 1}</strong> với tham số <code>${label}</code>.`
-        : `Khởi chạy chương trình từ hàm <code>main()</code>.`,
-      {
-        activeNode: nodeId,
-        activeEdge: parentId ? { from: parentId, to: nodeId } : null,
-        locals: localChips,
-        hint: `depth = ${depth}`
-      }
-    );
+    if (!judgeMode) {
+      pushStep(
+        fn.line,
+        `Gọi hàm ${label}`,
+        parentId
+          ? `Đi sâu từ node cha xuống tầng <strong>${depth + 1}</strong> với tham số <code>${label}</code>.`
+          : `Khởi chạy chương trình từ hàm <code>main()</code>.`,
+        {
+          activeNode: nodeId,
+          activeEdge: parentId ? { from: parentId, to: nodeId } : null,
+          locals: localChips,
+          hint: `depth = ${depth}`
+        }
+      );
+    }
 
     let retVal = 0;
     try {
@@ -1198,7 +1246,7 @@ export function runCppTrace(sourceCode, stdinText = '') {
     }
 
     callStack.pop();
-    if (parentId) {
+    if (!judgeMode && parentId) {
       pushStep(
         callLine || fn.line,
         `Quay lui (Return) từ ${label}`,
@@ -1221,21 +1269,23 @@ export function runCppTrace(sourceCode, stdinText = '') {
   // Run main
   callFunction(fnMap.get('main'), [], fnMap.get('main').line);
 
-  if (currentLineOut.trim()) {
+  if (!judgeMode && currentLineOut.trim()) {
     output.push(currentLineOut.trim());
     pushStep(fnMap.get('main').line, 'Kết thúc chương trình', `Hoàn tất mô phỏng. Tổng cộng ${output.length} kết quả in ra.`);
   }
 
-  const maxDepth = treeNodes.reduce((m, n) => Math.max(m, n.depth), 0);
-  const depthLabels = Array.from({ length: maxDepth + 1 }, (_, i) =>
-    i === 0 ? 'main()' : `tầng ${i}${i === maxDepth ? ' (Đáy)' : ''}`
+  const maxDepthFound = treeNodes.reduce((m, n) => Math.max(m, n.depth), 0);
+  const depthLabels = Array.from({ length: maxDepthFound + 1 }, (_, i) =>
+    i === 0 ? 'main()' : `tầng ${i}${i === maxDepthFound ? ' (Đáy)' : ''}`
   );
 
   return {
     codeLines: rawLines,
-    tree: { nodes: treeNodes, edges: treeEdges, depthLabels, maxDepth },
+    tree: { nodes: treeNodes, edges: treeEdges, depthLabels, maxDepth: maxDepthFound },
     steps,
     output,
+    rawOutput,
+    timeMs: Date.now() - startTime,
     truncated,
     nodeCount: treeNodes.length
   };
