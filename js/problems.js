@@ -1,5 +1,7 @@
-// Ngân hàng đề thi Code PTIT (trích từ bộ đề PDF & ảnh người dùng cung cấp)
+// Ngân hàng đề thi Code PTIT (đầy đủ toàn bộ bài từ bộ đề PDF & ảnh người dùng cung cấp)
 // Mỗi bài có test ví dụ (hiển thị) + test ẩn (chấm điểm tự động AC/WA/TLE/RE)
+import { EXTRA_SINH_QUAYLUI } from './problems_extra_sinh.js?v=6';
+import { EXTRA_DSA_ALL } from './problems_extra_dsa.js?v=6';
 
 export const PROBLEM_TOPICS = [
   { id: 'all', label: 'Tất cả' },
@@ -822,5 +824,7 @@ export const PROBLEMS = [
       { input: '5 2\n-1 2 -3 4 -5\n2 4\n3 3', output: '6\n0', isSample: true },
       { input: '4 1\n1 -2 3 4\n1 4', output: '8' }
     ]
-  }
+  },
+  ...EXTRA_SINH_QUAYLUI,
+  ...EXTRA_DSA_ALL
 ];
