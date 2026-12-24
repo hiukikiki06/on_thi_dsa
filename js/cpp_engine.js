@@ -149,7 +149,7 @@ function tokenize(code) {
   return tokens;
 }
 
-const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'map', 'unordered_map', 'll', 'std']);
+const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'map', 'unordered_map', 'stringstream', 'istringstream', 'll', 'std']);
 const KEYWORDS = new Set(['if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false', 'NULL', 'nullptr', 'struct', 'new', 'this']);
 
 class Parser {
@@ -354,14 +354,22 @@ class Parser {
         this.expect(']');
       }
       let init = null;
+      let ctorArgs = null;
       if (this.match('=')) {
         if (this.is('{')) {
           init = this.parseInitList();
         } else {
           init = this.parseExpr();
         }
+      } else if (this.match('(')) {
+        ctorArgs = [];
+        while (!this.is(')') && this.peek()) {
+          ctorArgs.push(this.parseExpr());
+          this.match(',');
+        }
+        this.expect(')');
       }
-      decls.push({ name: nameTok.value, dims, init, isPtr: declIsPtr, line: nameTok.line });
+      decls.push({ name: nameTok.value, dims, init, ctorArgs, isPtr: declIsPtr, line: nameTok.line });
     } while (this.match(','));
     if (consumeSemi) this.expect(';');
     return { kind: 'vardecl', type, decls, line };
@@ -432,7 +440,7 @@ class Parser {
     if (this.is('break')) { this.next(); this.expect(';'); return { kind: 'break', line: t.line }; }
     if (this.is('continue')) { this.next(); this.expect(';'); return { kind: 'continue', line: t.line }; }
 
-    if (this.is('cin') || (this.is('std') && this.is('::', 1) && this.is('cin', 2))) {
+    if ((this.is('cin') && this.is('>>', 1)) || (this.is('std') && this.is('::', 1) && this.is('cin', 2) && this.is('>>', 3))) {
       if (this.is('std')) { this.next(); this.next(); }
       this.next();
       const targets = [];
@@ -494,6 +502,10 @@ class Parser {
   parseOr() {
     let left = this.parseAnd();
     while (this.match('||')) left = { kind: 'bin', op: '||', left, right: this.parseAnd() };
+    if (this.match('>>')) {
+      const target = this.parseAdd();
+      return { kind: 'stream_in', stream: left, target };
+    }
     return left;
   }
 
@@ -708,11 +720,37 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
 
   let objSeq = 0;
 
-  const stdinTokens = stdinText.trim() ? stdinText.trim().split(/\s+/) : [];
-  let stdinIdx = 0;
+  const stdinStr = stdinText.replace(/\r\n/g, '\n');
+  let stdinPos = 0;
+
+  function readStdinToken() {
+    while (stdinPos < stdinStr.length && /\s/.test(stdinStr[stdinPos])) stdinPos++;
+    if (stdinPos >= stdinStr.length) return undefined;
+    let tok = '';
+    while (stdinPos < stdinStr.length && !/\s/.test(stdinStr[stdinPos])) tok += stdinStr[stdinPos++];
+    return tok;
+  }
+
+  function readStdinLine() {
+    if (stdinPos >= stdinStr.length) return undefined;
+    const nl = stdinStr.indexOf('\n', stdinPos);
+    if (nl === -1) {
+      const line = stdinStr.slice(stdinPos);
+      stdinPos = stdinStr.length;
+      return line;
+    }
+    const line = stdinStr.slice(stdinPos, nl);
+    stdinPos = nl + 1;
+    return line;
+  }
+
+  function hasStdinMore() {
+    return stdinPos < stdinStr.length;
+  }
 
   const globalEnv = new Map();
   const varTypes = new Map();
+  globalEnv.set('cin', { __stream: 'cin' });
   const output = [];
   let currentLineOut = '';
 
@@ -729,6 +767,7 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
     const arrays = [];
     const vars = [];
     for (const [k, v] of globalEnv.entries()) {
+      if (v && typeof v === 'object' && v.__stream) continue;
       if (v instanceof Map) {
         const entries = Array.from(v.entries()).slice(0, 10).map(([mk, mv]) => `${formatVal(mk)}:${formatVal(mv)}`);
         arrays.push({ name: k, kind: 'map', values: entries });
@@ -936,6 +975,24 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         }
         return 0;
       }
+      case 'stream_in': {
+        const streamObj = evalExpr(expr.stream, scopes);
+        const ref = readLValRef(expr.target, scopes);
+        if (streamObj && streamObj.__stream === 'ss') {
+          if (streamObj.idx >= streamObj.tokens.length) return 0;
+          const tok = streamObj.tokens[streamObj.idx++];
+          const isStrVar = varTypes.get(ref.name) === 'string';
+          const num = Number(tok);
+          ref.set(!isStrVar && tok !== '' && !isNaN(num) ? num : tok);
+          return 1;
+        }
+        const tok = readStdinToken();
+        if (tok === undefined) return 0;
+        const isStrVar = varTypes.get(ref.name) === 'string';
+        const num = Number(tok);
+        ref.set(!isStrVar && tok !== '' && !isNaN(num) ? num : tok);
+        return 1;
+      }
       case 'ternary':
         return evalExpr(expr.cond, scopes) ? evalExpr(expr.a, scopes) : evalExpr(expr.b, scopes);
       case 'assign': {
@@ -958,6 +1015,18 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         const obj = objRef.get();
         const m = expr.method;
         const args = expr.args.map(a => evalExpr(a, scopes));
+        if (obj && obj.__stream === 'cin') {
+          if (m === 'ignore') {
+            if (stdinPos < stdinStr.length) {
+              if (stdinStr[stdinPos] === '\n') stdinPos++;
+              else stdinPos += Math.max(1, Math.trunc(args[0] || 1));
+            }
+            return 0;
+          }
+          if (m === 'good') return hasStdinMore() ? 1 : 0;
+          if (m === 'eof') return hasStdinMore() ? 0 : 1;
+          return 0;
+        }
         if (m === 'push_back' || m === 'push') {
           if (Array.isArray(obj)) obj.push(args[0]);
           pushStep(expr.line, `${objRef.name}.${m}(${formatVal(args[0])})`, `Thêm phần tử <strong>${formatVal(args[0])}</strong> vào <code>${objRef.name}</code>.`);
@@ -991,6 +1060,13 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         return 0;
       }
       case 'call': {
+        if (expr.name === 'getline' && expr.args.length >= 2) {
+          const line = readStdinLine();
+          const ref = readLValRef(expr.args[1], scopes);
+          if (line === undefined) { ref.set(''); return 0; }
+          ref.set(line);
+          return 1;
+        }
         const args = expr.args.map(a => evalExpr(a, scopes));
         if (expr.name === 'min') return Math.min(...args);
         if (expr.name === 'max') return Math.max(...args);
@@ -1030,9 +1106,14 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
     for (const d of stmt.decls) {
       const dims = d.dims.map(dm => dm ? Math.trunc(evalExpr(dm, scopes)) : 0);
       let val;
-      if (d.init) {
+      if (stmt.type.base === 'stringstream' || stmt.type.base === 'istringstream') {
+        const src = d.ctorArgs && d.ctorArgs.length ? String(evalExpr(d.ctorArgs[0], scopes)) : '';
+        val = { __stream: 'ss', tokens: src.trim() ? src.trim().split(/\s+/) : [], idx: 0 };
+      } else if (d.init) {
         if (d.init.kind === 'initlist') val = evalInitList(d.init, scopes);
         else val = cloneVal(evalExpr(d.init, scopes));
+      } else if (d.ctorArgs && d.ctorArgs.length) {
+        val = cloneVal(evalExpr(d.ctorArgs[0], scopes));
       } else if (d.isPtr) {
         val = null;
       } else {
@@ -1041,6 +1122,8 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       targetEnv.set(d.name, val);
       if (stmt.type.kind === 'stack' || stmt.type.kind === 'queue' || stmt.type.kind === 'vector') {
         varTypes.set(d.name, stmt.type.kind);
+      } else if (stmt.type.base === 'string') {
+        varTypes.set(d.name, 'string');
       }
     }
   }
@@ -1124,12 +1207,13 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       case 'cin': {
         for (const t of stmt.targets) {
           const ref = readLValRef(t, scopes);
-          const tok = stdinTokens[stdinIdx++];
+          const tok = readStdinToken();
           if (tok === undefined) {
-            ref.set(0);
+            ref.set(varTypes.get(ref.name) === 'string' ? '' : 0);
           } else {
+            const isStrVar = varTypes.get(ref.name) === 'string';
             const num = Number(tok);
-            ref.set(isNaN(num) ? tok : num);
+            ref.set(!isStrVar && tok !== '' && !isNaN(num) ? num : tok);
           }
         }
         pushStep(stmt.line, 'Đọc input (cin)', `Nạp dữ liệu từ ô INPUT vào bộ nhớ.`);
