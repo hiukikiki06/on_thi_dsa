@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=8" />
+  <link rel="stylesheet" href="css/styles.css?v=9" />
 </head>
 <body>
   <div class="app-shell">
@@ -237,8 +237,8 @@
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <span class="mini-label" style="margin:0;">BÀI NỘP C++</span>
               <select id="judgeEngineSelect" class="ctrl-select ctrl-select-sm" title="Chọn trình biên dịch">
-                <option value="online" selected>🌐 g++ 17 thật (Online — đủ STL)</option>
-                <option value="offline">⚡ Chấm nhanh Offline (JS)</option>
+                <option value="offline" selected>⚡ Chấm nhanh Offline (JS — mặc định)</option>
+                <option value="online">🌐 g++ 17 Online (Wandbox / Judge0)</option>
               </select>
               <label class="btn-secondary btn-xs file-upload-btn" title="Tải file .cpp từ máy">
                 📁 Tải file .cpp
@@ -284,6 +284,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=8"></script>
+  <script type="module" src="js/app.js?v=9"></script>
 </body>
 </html>

@@ -1,8 +1,8 @@
-import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=8';
-import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=8';
-import { runCppTrace, runCppJudge } from './cpp_engine.js?v=8';
-import { runOnlineCppJudge } from './online_judge.js?v=8';
-import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=8';
+import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=9';
+import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=9';
+import { runCppTrace, runCppJudge } from './cpp_engine.js?v=9';
+import { runOnlineCppJudge } from './online_judge.js?v=9';
+import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=9';
 
 const STORAGE_KEY_STATUS = 'ptit_dsa_status_v1';
 const STORAGE_KEY_SUBS = 'ptit_dsa_subs_v1';
@@ -614,7 +614,8 @@ async function runJudge(sampleOnly = false) {
   state.drafts[p.code] = code;
   saveJson(STORAGE_KEY_DRAFTS, state.drafts);
 
-  const engine = els.judgeEngineSelect?.value || 'online';
+  const engine = els.judgeEngineSelect?.value || 'offline';
+  let activeEngine = engine;
   const cases = sampleOnly ? p.tests.filter(t => t.isSample) : p.tests;
   const results = [];
   let passed = 0;
@@ -622,7 +623,7 @@ async function runJudge(sampleOnly = false) {
   let finalVerdict = 'AC';
   let usedProvider = engine === 'online' ? 'g++ Online' : 'Offline JS';
 
-  if (engine === 'online') {
+  if (activeEngine === 'online') {
     els.verdictCard.classList.remove('hidden');
     els.verdictSummary.className = 'verdict-summary TLE';
     els.verdictSummary.innerHTML = '<span>⏳ Đang gửi code lên trình biên dịch g++ 17 online...</span>';
@@ -634,18 +635,27 @@ async function runJudge(sampleOnly = false) {
     try {
       let stdout = '';
       let timeMs = 0;
-      if (engine === 'online') {
-        const res = await runOnlineCppJudge(code, tc.input);
-        usedProvider = res.provider || usedProvider;
-        timeMs = res.timeMs || 0;
-        if (!res.ok) {
-          const v = res.verdict === 'CE' ? 'RE' : res.verdict;
-          if (finalVerdict === 'AC') finalVerdict = v;
-          results.push({ idx: i + 1, isSample: !!tc.isSample, verdict: v, timeMs, error: res.error });
-          if (res.verdict === 'CE') break;
-          continue;
+      if (activeEngine === 'online') {
+        try {
+          const res = await runOnlineCppJudge(code, tc.input);
+          usedProvider = res.provider || usedProvider;
+          timeMs = res.timeMs || 0;
+          if (!res.ok) {
+            const v = res.verdict === 'CE' ? 'RE' : res.verdict;
+            if (finalVerdict === 'AC') finalVerdict = v;
+            results.push({ idx: i + 1, isSample: !!tc.isSample, verdict: v, timeMs, error: res.error });
+            if (res.verdict === 'CE') break;
+            continue;
+          }
+          stdout = res.stdout;
+        } catch {
+          // Auto-fallback to Offline JS if public g++ APIs are unreachable
+          activeEngine = 'offline';
+          usedProvider = 'Offline JS (dự phòng — server online bận)';
+          const res = runCppJudge(code, tc.input);
+          stdout = res.stdout;
+          timeMs = res.timeMs;
         }
-        stdout = res.stdout;
       } else {
         const res = runCppJudge(code, tc.input);
         stdout = res.stdout;
@@ -677,7 +687,7 @@ async function runJudge(sampleOnly = false) {
         timeMs: 0,
         error: err.message
       });
-      if (engine === 'online') break;
+      if (activeEngine === 'online') break;
     }
   }
 
