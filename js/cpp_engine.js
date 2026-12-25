@@ -149,7 +149,7 @@ function tokenize(code) {
   return tokens;
 }
 
-const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'map', 'unordered_map', 'set', 'multiset', 'unordered_set', 'stringstream', 'istringstream', 'll', 'std']);
+const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'map', 'unordered_map', 'set', 'multiset', 'unordered_set', 'pair', 'stringstream', 'istringstream', 'll', 'std']);
 const KEYWORDS = new Set(['if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false', 'NULL', 'nullptr', 'struct', 'new', 'this']);
 
 class Parser {
@@ -194,15 +194,25 @@ class Parser {
     if (!t) throw new Error('Thiếu kiểu dữ liệu.');
     base = t.value;
     if (base === 'long' && this.is('long')) { this.next(); base = 'long long'; }
-    if (base === 'vector' || base === 'stack' || base === 'queue' || base === 'map' || base === 'unordered_map' || base === 'set' || base === 'multiset' || base === 'unordered_set') {
+    if (base === 'vector' || base === 'stack' || base === 'queue' || base === 'map' || base === 'unordered_map' || base === 'set' || base === 'multiset' || base === 'unordered_set' || base === 'pair') {
       if (this.match('<')) {
         let depth = 1;
         let inner = '';
         while (depth > 0 && this.peek()) {
           const x = this.next();
-          if (x.value === '<') depth++;
-          else if (x.value === '>') depth--;
-          if (depth > 0) inner += x.value;
+          if (x.value === '<') { depth++; inner += '<'; }
+          else if (x.value === '>') { depth--; if (depth > 0) inner += '>'; }
+          else if (x.value === '>>') {
+            depth -= 2;
+            if (depth > 0) inner += '>>';
+            else if (depth === 0) { /* closed both */ }
+            else {
+              // rare: extra '>' stays logically handled
+              depth = 0;
+            }
+          } else {
+            inner += x.value;
+          }
         }
         let isPtr = false;
         let isRef = false;
@@ -412,6 +422,22 @@ class Parser {
     if (this.is('for')) {
       this.next();
       this.expect('(');
+      // Detect range-based for: for (Type var : container)
+      const saveFor = this.pos;
+      if (this.isTypeStart()) {
+        const varType = this.parseType();
+        while (this.match('*') || this.match('&')) {}
+        const varTok = this.peek();
+        if (varTok && varTok.type === 'IDENT' && this.is(':', 1)) {
+          this.next(); // var name
+          this.next(); // ':'
+          const iterable = this.parseExpr();
+          this.expect(')');
+          const body = this.parseStmt();
+          return { kind: 'for_range', varType, varName: varTok.value, iterable, body, line: t.line };
+        }
+        this.pos = saveFor;
+      }
       let init = null;
       if (!this.is(';')) {
         if (this.isTypeStart()) init = this.parseVarDecl(false);
@@ -449,7 +475,7 @@ class Parser {
       if (this.is('std')) { this.next(); this.next(); }
       this.next();
       const targets = [];
-      while (this.match('>>')) targets.push(this.parseExpr());
+      while (this.match('>>')) targets.push(this.parseAdd());
       this.expect(';');
       return { kind: 'cin', targets, line: t.line };
     }
@@ -1138,32 +1164,16 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         return nv;
       }
       case 'method': {
-        const objRef = readLValRef(expr.target, scopes);
-        const obj = objRef.get();
+        let objRef = null;
+        let obj;
+        try {
+          objRef = readLValRef(expr.target, scopes);
+          obj = objRef.get();
+        } catch {
+          obj = evalExpr(expr.target, scopes);
+          objRef = { name: 'expr', get: () => obj, set: (v) => { obj = v; } };
+        }
         const m = expr.method;
-        if (expr.name === 'sync_with_stdio') return 0;
-        if (expr.name === 'sort' && expr.args.length >= 2) {
-          const a0 = evalExpr(expr.args[0], scopes);
-          const target = a0 && a0.__iter ? a0.obj : a0;
-          if (Array.isArray(target)) target.sort((x, y) => (typeof x === 'string' || typeof y === 'string') ? String(x).localeCompare(String(y)) : x - y);
-          return 0;
-        }
-        if (expr.name === 'reverse' && expr.args.length >= 2) {
-          const a0 = evalExpr(expr.args[0], scopes);
-          const target = a0 && a0.__iter ? a0.obj : a0;
-          if (Array.isArray(target)) target.reverse();
-          return 0;
-        }
-        if (expr.name === 'memset' && expr.args.length >= 2) {
-          const ref = readLValRef(expr.args[0], scopes);
-          const val = Math.trunc(evalExpr(expr.args[1], scopes));
-          const arr = ref.get();
-          if (Array.isArray(arr)) {
-            const fill = (a) => a.forEach((el, idx) => Array.isArray(el) ? fill(el) : (a[idx] = val));
-            fill(arr);
-          }
-          return 0;
-        }
         const args = expr.args.map(a => evalExpr(a, scopes));
         if (obj && obj.__stream === 'cin') {
           if (m === 'ignore') {
@@ -1182,7 +1192,7 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
           return 0;
         }
         if (m === 'insert' && obj instanceof Set) {
-          obj.add(args[0]);
+          obj.add(cloneVal(args[0]));
           pushStep(expr.line, `${objRef.name}.insert(${formatVal(args[0])})`, `Thêm <strong>${formatVal(args[0])}</strong> vào tập <code>${objRef.name}</code>.`, { scopes });
           return 0;
         }
@@ -1198,12 +1208,17 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
           return { __iter: m, obj };
         }
         if (m === 'push_back' || m === 'push') {
-          if (Array.isArray(obj)) obj.push(args[0]);
+          if (typeof obj === 'string') {
+            objRef.set(obj + String(args[0]));
+          } else if (Array.isArray(obj)) {
+            obj.push(cloneVal(args[0]));
+          }
           pushStep(expr.line, `${objRef.name}.${m}(${formatVal(args[0])})`, `Thêm phần tử <strong>${formatVal(args[0])}</strong> vào <code>${objRef.name}</code>.`, { scopes });
           return 0;
         }
         if (m === 'pop_back') {
-          if (Array.isArray(obj)) obj.pop();
+          if (typeof obj === 'string') objRef.set(obj.slice(0, -1));
+          else if (Array.isArray(obj)) obj.pop();
           return 0;
         }
         if (m === 'pop') {
@@ -1353,6 +1368,29 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         const c = evalExpr(stmt.cond, scopes);
         if (c) execStmt(stmt.thenStmt, scopes);
         else if (stmt.elseStmt) execStmt(stmt.elseStmt, scopes);
+        return;
+      }
+      case 'for_range': {
+        const container = evalExpr(stmt.iterable, scopes);
+        let items = [];
+        if (typeof container === 'string') items = container.split('');
+        else if (Array.isArray(container)) items = [...container];
+        else if (container instanceof Set) items = Array.from(container.values());
+        else if (container instanceof Map) items = Array.from(container.entries()).map(([k, v]) => ({ first: k, second: v }));
+        for (const it of items) {
+          if (!judgeMode && steps.length >= maxSteps) { truncated = true; break; }
+          const loopScope = new Map();
+          loopScope.set(stmt.varName, it);
+          scopes.push(loopScope);
+          try {
+            execStmt(stmt.body, scopes);
+          } catch (sig) {
+            if (sig instanceof BreakSignal) { scopes.pop(); break; }
+            if (sig instanceof ContinueSignal) { /* continue */ }
+            else { scopes.pop(); throw sig; }
+          }
+          scopes.pop();
+        }
         return;
       }
       case 'for': {
