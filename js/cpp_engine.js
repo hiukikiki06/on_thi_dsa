@@ -149,7 +149,7 @@ function tokenize(code) {
   return tokens;
 }
 
-const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'map', 'unordered_map', 'stringstream', 'istringstream', 'll', 'std']);
+const TYPE_STARTS = new Set(['int', 'long', 'short', 'bool', 'char', 'string', 'double', 'float', 'void', 'const', 'unsigned', 'auto', 'vector', 'stack', 'queue', 'map', 'unordered_map', 'set', 'multiset', 'unordered_set', 'stringstream', 'istringstream', 'll', 'std']);
 const KEYWORDS = new Set(['if', 'else', 'for', 'while', 'return', 'break', 'continue', 'true', 'false', 'NULL', 'nullptr', 'struct', 'new', 'this']);
 
 class Parser {
@@ -194,7 +194,7 @@ class Parser {
     if (!t) throw new Error('Thiếu kiểu dữ liệu.');
     base = t.value;
     if (base === 'long' && this.is('long')) { this.next(); base = 'long long'; }
-    if (base === 'vector' || base === 'stack' || base === 'queue' || base === 'map' || base === 'unordered_map') {
+    if (base === 'vector' || base === 'stack' || base === 'queue' || base === 'map' || base === 'unordered_map' || base === 'set' || base === 'multiset' || base === 'unordered_set') {
       if (this.match('<')) {
         let depth = 1;
         let inner = '';
@@ -632,7 +632,7 @@ class Parser {
         }
         return { kind: 'new', typeName: typeTok.value, args, line: t.line };
       }
-      if (t.value === 'std' && this.match('::')) {
+      if ((t.value === 'std' || t.value === 'ios' || t.value === 'ios_base') && this.match('::')) {
         const sub = this.next();
         if (sub.value === 'endl') return { kind: 'lit', value: '\n', isStr: true };
         if (this.match('(')) {
@@ -669,12 +669,14 @@ function makeDefault(type, dims = []) {
   if (type.kind === 'stack') return [];
   if (type.kind === 'queue') return [];
   if (type.kind === 'map' || type.kind === 'unordered_map') return new Map();
+  if (type.kind === 'set' || type.kind === 'multiset' || type.kind === 'unordered_set') return new Set();
   if (type.base === 'string') return '';
   return 0;
 }
 
 function cloneVal(v) {
   if (v instanceof Map) return new Map(v);
+  if (v instanceof Set) return new Set(v);
   if (Array.isArray(v)) return v.map(cloneVal);
   return v;
 }
@@ -756,42 +758,119 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
   const globalEnv = new Map();
   const varTypes = new Map();
   globalEnv.set('cin', { __stream: 'cin' });
+  globalEnv.set('cout', { __stream: 'cout' });
   const output = [];
   let currentLineOut = '';
 
   const treeNodes = [];
   const treeEdges = [];
   const callStack = [];
+  const callFnNames = [];
+  const seenFns = [];
+  const seenFnSet = new Set();
+  let lastRootObj = null;
+  let activeDataNodeId = null;
   const visitedNodes = new Set();
   const doneLeaves = new Set();
   const steps = [];
   let nodeSeq = 0;
   let truncated = false;
 
-  function snapshotGlobals() {
+  function isTreeNodeObj(v) {
+    return v && typeof v === 'object' && v.__struct && (('l' in v && 'r' in v) || ('left' in v && 'right' in v));
+  }
+
+  function findDataTreeRoot(scopes) {
+    // Prefer any local/global variable named 'root' pointing to a tree node
+    for (let i = scopes.length - 1; i >= 1; i--) {
+      const r = scopes[i].get('root');
+      const unwrapped = r && r.__reference ? r.__reference.get() : r;
+      if (isTreeNodeObj(unwrapped)) { lastRootObj = unwrapped; return unwrapped; }
+    }
+    if (isTreeNodeObj(lastRootObj)) return lastRootObj;
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      for (const [, v] of scopes[i].entries()) {
+        const u = v && v.__reference ? v.__reference.get() : v;
+        if (isTreeNodeObj(u)) { lastRootObj = u; return u; }
+      }
+    }
+    return null;
+  }
+
+  function extractDataTree(scopes) {
+    const root = findDataTreeRoot(scopes);
+    if (!root) return null;
+    const nodes = [];
+    const edges = [];
+    const seen = new Set();
+    let maxD = 0;
+
+    function walk(obj, depth, parentId, side) {
+      if (!obj || typeof obj !== 'object' || !obj.__struct) return;
+      const nid = `dt_${obj.__id}`;
+      if (seen.has(nid)) return;
+      seen.add(nid);
+      if (depth > maxD) maxD = depth;
+      const valKey = ['data', 'd', 'val', 'key', 'x'].find(k => k in obj);
+      const lbl = valKey !== undefined ? String(obj[valKey]) : `${obj.__struct}#${obj.__id}`;
+      const lc = 'l' in obj ? obj.l : obj.left;
+      const rc = 'r' in obj ? obj.r : obj.right;
+      nodes.push({ id: nid, label: lbl, depth, isLeaf: !lc && !rc });
+      if (parentId) edges.push({ from: parentId, to: nid, label: side });
+      if (lc) walk(lc, depth + 1, nid, 'L');
+      if (rc) walk(rc, depth + 1, nid, 'R');
+    }
+    walk(root, 0, null, '');
+    if (!nodes.length) return null;
+    const depthLabels = Array.from({ length: maxD + 1 }, (_, i) => `mức ${i}`);
+    return { nodes, edges, depthLabels, maxDepth: maxD };
+  }
+
+  function snapshotScope(envMap, prefix = '') {
     const arrays = [];
     const vars = [];
-    for (const [k, v] of globalEnv.entries()) {
+    for (const [k, rawV] of envMap.entries()) {
+      if (k === 'this') continue;
+      const v = rawV && rawV.__reference ? rawV.__reference.get() : rawV;
       if (v && typeof v === 'object' && v.__stream) continue;
+      const name = prefix ? `${prefix}${k}` : k;
       if (v instanceof Map) {
         const entries = Array.from(v.entries()).slice(0, 10).map(([mk, mv]) => `${formatVal(mk)}:${formatVal(mv)}`);
-        arrays.push({ name: k, kind: 'map', values: entries });
+        arrays.push({ name, kind: 'map', values: entries });
+      } else if (v instanceof Set) {
+        const entries = Array.from(v.values()).slice(0, 10).map(sv => formatVal(sv));
+        arrays.push({ name, kind: 'set', values: entries });
       } else if (Array.isArray(v)) {
-        // show compact slice of 1D arrays/vectors/stacks/queues
         if (v.length === 0 || !Array.isArray(v[0])) {
           const cap = Math.min(v.length, 10);
           arrays.push({
-            name: k,
+            name,
             kind: varTypes.get(k) || 'array',
             values: v.slice(0, cap).map(x => (typeof x === 'boolean' ? (x ? 1 : 0) : formatVal(x)))
           });
         }
       } else {
-        vars.push({ name: k, value: formatVal(v) });
+        vars.push({ name, value: formatVal(v) });
       }
     }
     return { arrays, vars };
   }
+
+  function snapshotGlobals(activeScopes) {
+    const g = snapshotScope(globalEnv);
+    const arrays = [...g.arrays];
+    const vars = [...g.vars];
+    if (activeScopes && activeScopes.length > 1) {
+      for (let i = 1; i < activeScopes.length; i++) {
+        const ls = snapshotScope(activeScopes[i]);
+        arrays.push(...ls.arrays);
+        vars.push(...ls.vars);
+      }
+    }
+    return { arrays, vars };
+  }
+
+  let currentScopes = [globalEnv];
 
   function pushStep(line, title, desc, extra = {}) {
     if (judgeMode) return;
@@ -799,9 +878,13 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       truncated = true;
       return;
     }
-    const snap = snapshotGlobals();
+    const sc = extra.scopes || currentScopes;
+    const snap = snapshotGlobals(sc);
+    const curFn = callFnNames.length ? callFnNames[callFnNames.length - 1] : 'main';
+    const dTree = extractDataTree(sc);
     steps.push({
       line,
+      fnName: curFn,
       title,
       desc,
       activeNode: extra.activeNode ?? (callStack.length ? callStack[callStack.length - 1] : null),
@@ -809,6 +892,8 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       doneLeaves: Array.from(doneLeaves),
       activeEdge: extra.activeEdge || null,
       returnArrow: extra.returnArrow || null,
+      dataTree: dTree,
+      activeDataNode: extra.activeDataNode || activeDataNodeId,
       output: [...output],
       memory: {
         arrays: snap.arrays,
@@ -933,6 +1018,29 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         return obj[expr.member] ?? null;
       }
       case 'new': {
+        if (expr.name === 'sync_with_stdio') return 0;
+        if (expr.name === 'sort' && expr.args.length >= 2) {
+          const a0 = evalExpr(expr.args[0], scopes);
+          const target = a0 && a0.__iter ? a0.obj : a0;
+          if (Array.isArray(target)) target.sort((x, y) => (typeof x === 'string' || typeof y === 'string') ? String(x).localeCompare(String(y)) : x - y);
+          return 0;
+        }
+        if (expr.name === 'reverse' && expr.args.length >= 2) {
+          const a0 = evalExpr(expr.args[0], scopes);
+          const target = a0 && a0.__iter ? a0.obj : a0;
+          if (Array.isArray(target)) target.reverse();
+          return 0;
+        }
+        if (expr.name === 'memset' && expr.args.length >= 2) {
+          const ref = readLValRef(expr.args[0], scopes);
+          const val = Math.trunc(evalExpr(expr.args[1], scopes));
+          const arr = ref.get();
+          if (Array.isArray(arr)) {
+            const fill = (a) => a.forEach((el, idx) => Array.isArray(el) ? fill(el) : (a[idx] = val));
+            fill(arr);
+          }
+          return 0;
+        }
         const args = expr.args.map(a => evalExpr(a, scopes));
         const obj = instantiateStruct(expr.typeName, args, scopes);
         pushStep(expr.line, `Tạo ${formatVal(obj)}`, `Cấp phát node mới <code>new ${expr.typeName}(${args.map(formatVal).join(', ')})</code>.`);
@@ -1018,12 +1126,44 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
           else if (expr.op === '%=') nv = rv === 0 ? 0 : Math.trunc(Number(cur)) % Math.trunc(Number(rv));
         }
         ref.set(cloneVal(nv));
+        if (!judgeMode && expr.left.kind === 'member' && ['l', 'r', 'left', 'right'].includes(expr.left.member) && nv && nv.__struct) {
+          activeDataNodeId = `dt_${nv.__id}`;
+          pushStep(
+            expr.line,
+            `Gắn ${ref.name} = ${formatVal(nv)}`,
+            `Nối nhánh <strong>${expr.left.member.toUpperCase()}</strong> tới <code>${formatVal(nv)}</code> trên cây dữ liệu.`,
+            { scopes, activeDataNode: activeDataNodeId }
+          );
+        }
         return nv;
       }
       case 'method': {
         const objRef = readLValRef(expr.target, scopes);
         const obj = objRef.get();
         const m = expr.method;
+        if (expr.name === 'sync_with_stdio') return 0;
+        if (expr.name === 'sort' && expr.args.length >= 2) {
+          const a0 = evalExpr(expr.args[0], scopes);
+          const target = a0 && a0.__iter ? a0.obj : a0;
+          if (Array.isArray(target)) target.sort((x, y) => (typeof x === 'string' || typeof y === 'string') ? String(x).localeCompare(String(y)) : x - y);
+          return 0;
+        }
+        if (expr.name === 'reverse' && expr.args.length >= 2) {
+          const a0 = evalExpr(expr.args[0], scopes);
+          const target = a0 && a0.__iter ? a0.obj : a0;
+          if (Array.isArray(target)) target.reverse();
+          return 0;
+        }
+        if (expr.name === 'memset' && expr.args.length >= 2) {
+          const ref = readLValRef(expr.args[0], scopes);
+          const val = Math.trunc(evalExpr(expr.args[1], scopes));
+          const arr = ref.get();
+          if (Array.isArray(arr)) {
+            const fill = (a) => a.forEach((el, idx) => Array.isArray(el) ? fill(el) : (a[idx] = val));
+            fill(arr);
+          }
+          return 0;
+        }
         const args = expr.args.map(a => evalExpr(a, scopes));
         if (obj && obj.__stream === 'cin') {
           if (m === 'ignore') {
@@ -1035,11 +1175,31 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
           }
           if (m === 'good') return hasStdinMore() ? 1 : 0;
           if (m === 'eof') return hasStdinMore() ? 0 : 1;
+          if (m === 'tie') return 0;
           return 0;
+        }
+        if (obj && obj.__stream === 'cout') {
+          return 0;
+        }
+        if (m === 'insert' && obj instanceof Set) {
+          obj.add(args[0]);
+          pushStep(expr.line, `${objRef.name}.insert(${formatVal(args[0])})`, `Thêm <strong>${formatVal(args[0])}</strong> vào tập <code>${objRef.name}</code>.`, { scopes });
+          return 0;
+        }
+        if (m === 'erase' && obj instanceof Set) {
+          obj.delete(args[0]);
+          return 0;
+        }
+        if (m === 'erase' && obj instanceof Map) {
+          obj.delete(args[0]);
+          return 0;
+        }
+        if (m === 'begin' || m === 'end' || m === 'rbegin' || m === 'rend') {
+          return { __iter: m, obj };
         }
         if (m === 'push_back' || m === 'push') {
           if (Array.isArray(obj)) obj.push(args[0]);
-          pushStep(expr.line, `${objRef.name}.${m}(${formatVal(args[0])})`, `Thêm phần tử <strong>${formatVal(args[0])}</strong> vào <code>${objRef.name}</code>.`);
+          pushStep(expr.line, `${objRef.name}.${m}(${formatVal(args[0])})`, `Thêm phần tử <strong>${formatVal(args[0])}</strong> vào <code>${objRef.name}</code>.`, { scopes });
           return 0;
         }
         if (m === 'pop_back') {
@@ -1050,22 +1210,22 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
           const k = varTypes.get(objRef.name);
           if (Array.isArray(obj)) {
             const removed = k === 'queue' ? obj.shift() : obj.pop();
-            pushStep(expr.line, `${objRef.name}.pop()`, `Lấy phần tử <strong>${formatVal(removed)}</strong> ra khỏi <code>${objRef.name}</code>.`);
+            pushStep(expr.line, `${objRef.name}.pop()`, `Lấy phần tử <strong>${formatVal(removed)}</strong> ra khỏi <code>${objRef.name}</code>.`, { scopes });
           }
           return 0;
         }
         if (m === 'top' || m === 'back') return Array.isArray(obj) ? obj[obj.length - 1] : 0;
         if (m === 'front') return Array.isArray(obj) ? obj[0] : 0;
-        if (m === 'size' || m === 'length') return obj instanceof Map ? obj.size : (obj?.length ?? 0);
-        if (m === 'empty') return obj instanceof Map ? (obj.size === 0 ? 1 : 0) : ((!obj || obj.length === 0) ? 1 : 0);
-        if (m === 'clear') { if (obj instanceof Map) obj.clear(); else if (Array.isArray(obj)) obj.length = 0; return 0; }
+        if (m === 'size' || m === 'length') return (obj instanceof Map || obj instanceof Set) ? obj.size : (obj?.length ?? 0);
+        if (m === 'empty') return (obj instanceof Map || obj instanceof Set) ? (obj.size === 0 ? 1 : 0) : ((!obj || obj.length === 0) ? 1 : 0);
+        if (m === 'clear') { if (obj instanceof Map || obj instanceof Set) obj.clear(); else if (Array.isArray(obj)) obj.length = 0; return 0; }
         if (m === 'substr' && typeof obj === 'string') {
           const st = Math.max(0, Math.trunc(args[0] || 0));
           const len = args.length > 1 ? Math.trunc(args[1]) : obj.length;
           return obj.substr(st, len);
         }
         if (m === 'count' || m === 'find') {
-          if (obj instanceof Map) return obj.has(args[0]) ? 1 : 0;
+          if (obj instanceof Map || obj instanceof Set) return obj.has(args[0]) ? 1 : 0;
         }
         return 0;
       }
@@ -1076,6 +1236,29 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
           if (line === undefined) { ref.set(''); return 0; }
           ref.set(line);
           return 1;
+        }
+        if (expr.name === 'sync_with_stdio') return 0;
+        if (expr.name === 'sort' && expr.args.length >= 2) {
+          const a0 = evalExpr(expr.args[0], scopes);
+          const target = a0 && a0.__iter ? a0.obj : a0;
+          if (Array.isArray(target)) target.sort((x, y) => (typeof x === 'string' || typeof y === 'string') ? String(x).localeCompare(String(y)) : x - y);
+          return 0;
+        }
+        if (expr.name === 'reverse' && expr.args.length >= 2) {
+          const a0 = evalExpr(expr.args[0], scopes);
+          const target = a0 && a0.__iter ? a0.obj : a0;
+          if (Array.isArray(target)) target.reverse();
+          return 0;
+        }
+        if (expr.name === 'memset' && expr.args.length >= 2) {
+          const ref = readLValRef(expr.args[0], scopes);
+          const val = Math.trunc(evalExpr(expr.args[1], scopes));
+          const arr = ref.get();
+          if (Array.isArray(arr)) {
+            const fill = (a) => a.forEach((el, idx) => Array.isArray(el) ? fill(el) : (a[idx] = val));
+            fill(arr);
+          }
+          return 0;
         }
         const args = expr.args.map(a => evalExpr(a, scopes));
         if (expr.name === 'min') return Math.min(...args);
@@ -1305,6 +1488,8 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       visitedNodes.add(nodeId);
     }
     callStack.push(nodeId);
+    callFnNames.push(fn.name);
+    if (!seenFnSet.has(fn.name)) { seenFnSet.add(fn.name); seenFns.push(fn.name); }
 
     const fnScope = new Map();
     const localChips = [];
@@ -1312,9 +1497,12 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       const val = args[idx] !== undefined ? args[idx] : 0;
       fnScope.set(p.name, p.isRef && argRefs[idx] ? { __reference: argRefs[idx] } : val);
       if (!judgeMode) localChips.push({ name: p.name, value: formatVal(val) });
+      if (isTreeNodeObj(val)) activeDataNodeId = `dt_${val.__id}`;
     });
 
     const scopes = [globalEnv, fnScope];
+    const prevScopes = currentScopes;
+    currentScopes = scopes;
     if (!judgeMode) {
       pushStep(
         fn.line,
@@ -1323,6 +1511,7 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
           ? `Đi sâu từ node cha xuống tầng <strong>${depth + 1}</strong> với tham số <code>${label}</code>.`
           : `Khởi chạy chương trình từ hàm <code>main()</code>.`,
         {
+          scopes,
           activeNode: nodeId,
           activeEdge: parentId ? { from: parentId, to: nodeId } : null,
           locals: localChips,
@@ -1342,6 +1531,8 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       }
     }
 
+    currentScopes = prevScopes;
+    callFnNames.pop();
     callStack.pop();
     if (!judgeMode && parentId) {
       pushStep(
@@ -1349,6 +1540,7 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         `Quay lui (Return) từ ${label}`,
         `Hàm <code>${label}</code> kết thúc${retVal !== undefined ? ` (trả về <code>${retVal}</code>)` : ''} và quay về node cha.`,
         {
+          scopes: prevScopes,
           activeNode: parentId,
           returnArrow: { from: nodeId, to: parentId, label: (retVal !== 0 && retVal !== undefined) ? `ret ${formatVal(retVal)}` : 'return' },
           hint: `quay về tầng ${depth}`
@@ -1379,6 +1571,8 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
   return {
     codeLines: rawLines,
     tree: { nodes: treeNodes, edges: treeEdges, depthLabels, maxDepth: maxDepthFound },
+    fnList: seenFns,
+    hasDataTree: steps.some(s => s.dataTree && s.dataTree.nodes.length > 0),
     steps,
     output,
     rawOutput,

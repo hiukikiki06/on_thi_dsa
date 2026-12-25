@@ -356,7 +356,17 @@ html, body {
   font-size: 0.78rem;
 }
 
-.viz-header-right { display: flex; align-items: center; gap: 10px; color: var(--text-muted); }
+.viz-header-right { display: flex; align-items: center; gap: 10px; color: var(--text-muted); flex-wrap: wrap; }
+
+.cpp-view-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mini-seg { display: inline-flex; background: #eef2f7; border: 1px solid var(--border); border-radius: 7px; padding: 2px; gap: 2px; }
+.seg-btn { border: none; background: transparent; color: var(--text-muted); font-family: var(--font-ui); font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.seg-btn.active { background: #ffffff; color: var(--blue-strong); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); }
+
+.fn-filter-bar { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.fn-pill { border: 1px solid var(--border-strong); background: #ffffff; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.7rem; font-weight: 600; padding: 2px 7px; border-radius: 999px; cursor: pointer; }
+.fn-pill:hover { border-color: var(--blue); color: var(--blue-strong); }
+.fn-pill.active { background: var(--blue); color: #ffffff; border-color: var(--blue); }
 
 .viz-stage {
   position: relative;

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=7" />
+  <link rel="stylesheet" href="css/styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -61,6 +61,13 @@
           <div class="viz-header">
             <span class="viz-label-left" id="vizLabelLeft">Chiều sâu hàm gọi <code>dfs(i)</code></span>
             <div class="viz-header-right">
+              <div id="cppViewControls" class="cpp-view-controls hidden">
+                <div class="mini-seg" id="treeViewToggle">
+                  <button class="seg-btn active" data-tview="call">📞 Cây gọi hàm</button>
+                  <button class="seg-btn hidden" id="btnDataTreeView" data-tview="data">🌲 Cây dữ liệu</button>
+                </div>
+                <div class="fn-filter-bar" id="fnFilterBar"></div>
+              </div>
               <span class="viz-label-right" id="vizLabelRight">Cận vòng lặp: <code>j ∈ [a[i-1]+1 .. n-k+i]</code></span>
             </div>
           </div>
@@ -227,8 +234,12 @@
         <!-- Code Editor -->
         <div class="judge-editor-card card">
           <div class="judge-editor-head">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="mini-label" style="margin:0;">BÀI NỘP C++ (G++ / C++17 Client Judge)</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="mini-label" style="margin:0;">BÀI NỘP C++</span>
+              <select id="judgeEngineSelect" class="ctrl-select ctrl-select-sm" title="Chọn trình biên dịch">
+                <option value="online" selected>🌐 g++ 17 thật (Online — đủ STL)</option>
+                <option value="offline">⚡ Chấm nhanh Offline (JS)</option>
+              </select>
               <label class="btn-secondary btn-xs file-upload-btn" title="Tải file .cpp từ máy">
                 📁 Tải file .cpp
                 <input type="file" id="judgeFileInput" accept=".cpp,.cc,.cxx,.c,.txt" hidden />
@@ -273,6 +284,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=7"></script>
+  <script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>

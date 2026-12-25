@@ -1,7 +1,8 @@
-import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=7';
-import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=7';
+import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=8';
+import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=8';
 import { runCppTrace, runCppJudge } from './cpp_engine.js?v=8';
-import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=7';
+import { runOnlineCppJudge } from './online_judge.js?v=8';
+import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=8';
 
 const STORAGE_KEY_STATUS = 'ptit_dsa_status_v1';
 const STORAGE_KEY_SUBS = 'ptit_dsa_subs_v1';
@@ -20,6 +21,8 @@ const state = {
   autoFollow: true,
   baseSvgW: 800,
   baseSvgH: 420,
+  treeViewMode: 'call', // 'call' | 'data'
+  fnFilter: 'all',
   // Judge state
   topicFilter: 'all',
   searchQuery: '',
@@ -53,6 +56,10 @@ const els = {
   // Viz elements
   vizLabelLeft: $('vizLabelLeft'),
   vizLabelRight: $('vizLabelRight'),
+  cppViewControls: $('cppViewControls'),
+  treeViewToggle: $('treeViewToggle'),
+  btnDataTreeView: $('btnDataTreeView'),
+  fnFilterBar: $('fnFilterBar'),
   categoryTabs: $('categoryTabs'),
   algoControls: $('algoControls'),
   algoSelect: $('algoSelect'),
@@ -103,6 +110,7 @@ const els = {
   stmtOutput: $('stmtOutput'),
   stmtSamples: $('stmtSamples'),
   judgeFileInput: $('judgeFileInput'),
+  judgeEngineSelect: $('judgeEngineSelect'),
   judgeCodeEditor: $('judgeCodeEditor'),
   btnVisualizeSubmission: $('btnVisualizeSubmission'),
   btnRunSample: $('btnRunSample'),
@@ -195,6 +203,7 @@ function selectCategory(cat) {
 
   els.algoControls.classList.remove('hidden');
   els.cppDrawer.classList.add('hidden');
+  els.cppViewControls.classList.add('hidden');
   els.langSwitch.classList.remove('hidden');
 
   const cfg = CATEGORIES[cat];
@@ -400,7 +409,22 @@ function renderCurrentStep(forceFit = false) {
     renderAuxDPTable(els.vizAuxOverlay, null);
     state.baseSvgW = 860; state.baseSvgH = 420;
   } else {
-    const info = renderTree(els.vizSvg, state.sim.tree, step, state.sim.treeOptions || {});
+    const useDataTree = state.category === 'cpp' && state.treeViewMode === 'data' && step.dataTree && step.dataTree.nodes.length > 0;
+    const treeObj = useDataTree ? step.dataTree : state.sim.tree;
+    const stepForTree = useDataTree
+      ? {
+          ...step,
+          activeNode: step.activeDataNode || null,
+          visitedNodes: step.dataTree.nodes.map(n => n.id),
+          doneLeaves: [],
+          activeEdge: null,
+          returnArrow: null
+        }
+      : step;
+    const optsForTree = useDataTree
+      ? { leafAsPill: false, showBaseTag: false }
+      : (state.sim.treeOptions || {});
+    const info = renderTree(els.vizSvg, treeObj, stepForTree, optsForTree);
     renderAuxDPTable(els.vizAuxOverlay, step.dpTable || null);
     if (info) {
       state.baseSvgW = info.width;
@@ -436,6 +460,30 @@ function loadCppTemplate(key) {
   els.cppStdinInput.value = tpl.stdin;
 }
 
+function renderCppViewControls() {
+  if (state.category !== 'cpp' || !state.sim) {
+    els.cppViewControls.classList.add('hidden');
+    return;
+  }
+  els.cppViewControls.classList.remove('hidden');
+  const hasDT = !!state.sim.hasDataTree;
+  els.btnDataTreeView.classList.toggle('hidden', !hasDT);
+  if (!hasDT && state.treeViewMode === 'data') state.treeViewMode = 'call';
+  els.treeViewToggle.querySelectorAll('.seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.tview === state.treeViewMode);
+  });
+
+  const fns = state.sim.fnList || [];
+  if (fns.length > 1) {
+    els.fnFilterBar.innerHTML = ['all', ...fns].map(fn => {
+      const lbl = fn === 'all' ? 'Tất cả hàm' : `${fn}()`;
+      return `<button class="fn-pill${state.fnFilter === fn ? ' active' : ''}" data-fn="${fn}">${lbl}</button>`;
+    }).join('');
+  } else {
+    els.fnFilterBar.innerHTML = '';
+  }
+}
+
 function executeCustomCpp() {
   stopPlayback();
   const code = els.cppCodeInput.value;
@@ -447,22 +495,27 @@ function executeCustomCpp() {
       mode: 'tree',
       title: 'Mô Phỏng Code C++ Của Bạn',
       subtitle: `(${res.nodeCount} node gọi hàm, ${res.steps.length} bước)`,
-      vizLabelLeft: 'Cây gọi hàm tự động sinh từ code C++',
-      vizLabelRight: 'Hỗ trợ struct, con trỏ, map, vector, stack, queue',
+      vizLabelLeft: res.hasDataTree ? 'Chuyển qua "🌲 Cây dữ liệu" để xem cây struct node' : 'Cây gọi hàm tự động sinh từ code C++',
+      vizLabelRight: '',
       treeOptions: { leafAsPill: true, showBaseTag: false },
       codeCpp: res.codeLines,
       codePy: [],
       tree: res.tree,
+      fnList: res.fnList || [],
+      hasDataTree: !!res.hasDataTree,
       steps: res.steps,
       output: res.output
     };
+    state.fnFilter = 'all';
+    state.treeViewMode = res.hasDataTree ? 'data' : 'call';
     state.stepIdx = 0;
     applySimHeader();
+    renderCppViewControls();
     renderCurrentStep(true);
     els.cppStatusBox.className = 'cpp-status ok';
     els.cppStatusBox.textContent = res.truncated
       ? `Đã tạo ${res.steps.length} bước (${res.nodeCount} node) — đã giới hạn tự động để trình duyệt chạy mượt.`
-      : `Thành công! Tạo ${res.nodeCount} node và ${res.steps.length} bước mô phỏng.`;
+      : `Thành công! Tạo ${res.nodeCount} node và ${res.steps.length} bước mô phỏng${res.hasDataTree ? ' + đã nhận diện Cây dữ liệu (node)!' : '.'}`;
   } catch (err) {
     els.cppStatusBox.className = 'cpp-status err';
     els.cppStatusBox.textContent = `Lỗi: ${err.message}`;
@@ -555,24 +608,51 @@ function selectProblem(code) {
   renderProblemList();
 }
 
-function runJudge(sampleOnly = false) {
+async function runJudge(sampleOnly = false) {
   const p = getCurrentProblem();
   const code = els.judgeCodeEditor.value;
   state.drafts[p.code] = code;
   saveJson(STORAGE_KEY_DRAFTS, state.drafts);
 
+  const engine = els.judgeEngineSelect?.value || 'online';
   const cases = sampleOnly ? p.tests.filter(t => t.isSample) : p.tests;
   const results = [];
   let passed = 0;
   let totalTime = 0;
   let finalVerdict = 'AC';
+  let usedProvider = engine === 'online' ? 'g++ Online' : 'Offline JS';
+
+  if (engine === 'online') {
+    els.verdictCard.classList.remove('hidden');
+    els.verdictSummary.className = 'verdict-summary TLE';
+    els.verdictSummary.innerHTML = '<span>⏳ Đang gửi code lên trình biên dịch g++ 17 online...</span>';
+    els.tcList.innerHTML = '';
+  }
 
   for (let i = 0; i < cases.length; i++) {
     const tc = cases[i];
     try {
-      const res = runCppJudge(code, tc.input);
-      totalTime += res.timeMs;
-      const gotNorm = normalizeOutput(res.stdout);
+      let stdout = '';
+      let timeMs = 0;
+      if (engine === 'online') {
+        const res = await runOnlineCppJudge(code, tc.input);
+        usedProvider = res.provider || usedProvider;
+        timeMs = res.timeMs || 0;
+        if (!res.ok) {
+          const v = res.verdict === 'CE' ? 'RE' : res.verdict;
+          if (finalVerdict === 'AC') finalVerdict = v;
+          results.push({ idx: i + 1, isSample: !!tc.isSample, verdict: v, timeMs, error: res.error });
+          if (res.verdict === 'CE') break;
+          continue;
+        }
+        stdout = res.stdout;
+      } else {
+        const res = runCppJudge(code, tc.input);
+        stdout = res.stdout;
+        timeMs = res.timeMs;
+      }
+      totalTime += timeMs;
+      const gotNorm = normalizeOutput(stdout);
       const expNorm = normalizeOutput(tc.output);
       const ok = gotNorm === expNorm;
       if (ok) passed++;
@@ -581,7 +661,7 @@ function runJudge(sampleOnly = false) {
         idx: i + 1,
         isSample: !!tc.isSample,
         verdict: ok ? 'AC' : 'WA',
-        timeMs: res.timeMs,
+        timeMs,
         input: tc.input,
         expected: expNorm,
         actual: gotNorm
@@ -597,6 +677,7 @@ function runJudge(sampleOnly = false) {
         timeMs: 0,
         error: err.message
       });
+      if (engine === 'online') break;
     }
   }
 
@@ -606,10 +687,10 @@ function runJudge(sampleOnly = false) {
     AC: 'AC — Chính xác! Đã vượt qua toàn bộ test case',
     WA: 'WA — Kết quả chưa đúng (Wrong Answer)',
     TLE: 'TLE — Quá thời gian thực thi (Time Limit Exceeded)',
-    RE: 'RE — Lỗi biên dịch / chạy chương trình (Runtime Error)'
+    RE: 'RE / CE — Lỗi biên dịch hoặc chạy chương trình'
   };
   els.verdictSummary.innerHTML = `
-    <span>${labelMap[finalVerdict]} (${sampleOnly ? 'Test ví dụ' : 'Chấm đầy đủ'})</span>
+    <span>${labelMap[finalVerdict]} (${usedProvider})</span>
     <span>${passed}/${cases.length} TC · ${totalTime} ms</span>
   `;
 
@@ -685,6 +766,29 @@ els.algoSelect.addEventListener('change', () => {
 });
 
 els.btnApplyParams.addEventListener('click', buildCurrentAlgo);
+
+els.treeViewToggle.addEventListener('click', (e) => {
+  const btn = e.target.closest('.seg-btn');
+  if (!btn) return;
+  state.treeViewMode = btn.dataset.tview;
+  renderCppViewControls();
+  renderCurrentStep(true);
+});
+
+els.fnFilterBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('.fn-pill');
+  if (!btn || !state.sim) return;
+  state.fnFilter = btn.dataset.fn;
+  renderCppViewControls();
+  if (state.fnFilter !== 'all') {
+    const firstIdx = state.sim.steps.findIndex(s => s.fnName === state.fnFilter);
+    if (firstIdx !== -1) {
+      stopPlayback();
+      state.stepIdx = firstIdx;
+      renderCurrentStep(true);
+    }
+  }
+});
 
 els.btnZoomIn.addEventListener('click', () => applyZoom(state.zoom + 0.18));
 els.btnZoomOut.addEventListener('click', () => applyZoom(state.zoom - 0.18));
