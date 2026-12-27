@@ -1,8 +1,8 @@
-import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=10';
-import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=10';
-import { runCppTrace, runCppJudge } from './cpp_engine.js?v=10';
-import { runOnlineCppJudge } from './online_judge.js?v=10';
-import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=10';
+import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=11';
+import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=11';
+import { runCppTrace, runCppJudge } from './cpp_engine.js?v=11';
+import { runOnlineCppJudge } from './online_judge.js?v=11';
+import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=11';
 
 const STORAGE_KEY_STATUS = 'ptit_dsa_status_v1';
 const STORAGE_KEY_SUBS = 'ptit_dsa_subs_v1';

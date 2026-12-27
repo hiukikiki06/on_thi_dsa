@@ -162,11 +162,11 @@ class Parser {
   next() { return this.tokens[this.pos++] || null; }
   is(val, off = 0) {
     const t = this.peek(off);
-    return t && t.value === val;
+    return t && t.type !== 'STRING' && t.type !== 'CHAR' && t.value === val;
   }
   expect(val) {
     const t = this.next();
-    if (!t || t.value !== val) {
+    if (!t || t.type === 'STRING' || t.type === 'CHAR' || t.value !== val) {
       throw new Error(`Lỗi cú pháp gần dòng ${t ? t.line : 'cuối'}: cần '${val}' nhưng gặp '${t ? t.value : 'EOF'}'.`);
     }
     return t;
@@ -426,7 +426,10 @@ class Parser {
       const saveFor = this.pos;
       if (this.isTypeStart()) {
         const varType = this.parseType();
-        while (this.match('*') || this.match('&')) {}
+        let varIsRef = varType.isRef || false;
+        while (this.match('*') || this.match('&')) {
+          if (this.tokens[this.pos - 1].value === '&') varIsRef = true;
+        }
         const varTok = this.peek();
         if (varTok && varTok.type === 'IDENT' && this.is(':', 1)) {
           this.next(); // var name
@@ -434,7 +437,7 @@ class Parser {
           const iterable = this.parseExpr();
           this.expect(')');
           const body = this.parseStmt();
-          return { kind: 'for_range', varType, varName: varTok.value, iterable, body, line: t.line };
+          return { kind: 'for_range', varType, varName: varTok.value, varIsRef, iterable, body, line: t.line };
         }
         this.pos = saveFor;
       }
@@ -584,7 +587,7 @@ class Parser {
 
   parseUnary() {
     const t = this.peek();
-    if (t && ['!', '-', '+', '++', '--'].includes(t.value)) {
+    if (t && t.type === 'OP' && ['!', '-', '+', '++', '--'].includes(t.value)) {
       const op = this.next().value;
       return { kind: 'unary', op, expr: this.parseUnary(), line: t.line };
     }
@@ -1045,16 +1048,127 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       }
       case 'new': {
         if (expr.name === 'sync_with_stdio') return 0;
+        if (expr.name === 'bin') return 0;
+        const resolveRange = (arg0, arg1) => {
+          // Handle v.begin(), v.end()
+          const a0 = evalExpr(arg0, scopes);
+          if (a0 && a0.__iter) {
+            const target = a0.obj;
+            const ref0 = arg0.kind === 'method' ? readLValRef(arg0.target, scopes) : null;
+            return { target, isStr: typeof target === 'string', ref0, start: 0, end: target.length };
+          }
+          // Handle raw array pointer: a + l, a + r
+          const extractPtr = (node) => {
+            if (node.kind === 'var') return { base: node, off: 0 };
+            if (node.kind === 'bin' && node.op === '+') return { base: node.left, off: Math.trunc(evalExpr(node.right, scopes)) };
+            return null;
+          };
+          const p0 = extractPtr(arg0);
+          const p1 = extractPtr(arg1);
+          if (p0 && p1) {
+            const ref0 = readLValRef(p0.base, scopes);
+            const target = ref0.get();
+            if (Array.isArray(target) || typeof target === 'string') {
+              return { target, isStr: typeof target === 'string', ref0, start: p0.off, end: Math.min(p1.off, target.length) };
+            }
+          }
+          return null;
+        };
+        if (expr.name === 'string') {
+          if (expr.args.length >= 2) {
+            const cnt = Math.max(0, Math.trunc(evalExpr(expr.args[0], scopes)));
+            const ch = String(evalExpr(expr.args[1], scopes));
+            return ch.repeat(cnt);
+          }
+          return expr.args.length ? String(evalExpr(expr.args[0], scopes)) : '';
+        }
+        if (expr.name === 'count' && expr.args.length >= 3) {
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          const val = evalExpr(expr.args[2], scopes);
+          if (!rg) return 0;
+          let c = 0;
+          for (let i = rg.start; i < rg.end; i++) if (rg.target[i] == val) c++;
+          return c;
+        }
+        if (expr.name === 'next_permutation' && expr.args.length >= 2) {
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          if (!rg) return 0;
+          const arr = rg.isStr ? rg.target.split('') : rg.target;
+          const lo = rg.start, hi = rg.end;
+          if (hi - lo < 2) return 0;
+          const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string')
+            ? (String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0)
+            : (x - y);
+          let i = hi - 2;
+          while (i >= lo && cmp(arr[i], arr[i + 1]) >= 0) i--;
+          if (i < lo) {
+            let l = lo, r = hi - 1;
+            while (l < r) { const t = arr[l]; arr[l] = arr[r]; arr[r] = t; l++; r--; }
+            if (rg.isStr && rg.ref0) rg.ref0.set(arr.join(''));
+            return 0;
+          }
+          let j = hi - 1;
+          while (cmp(arr[j], arr[i]) <= 0) j--;
+          const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+          let l = i + 1, r = hi - 1;
+          while (l < r) { const t = arr[l]; arr[l] = arr[r]; arr[r] = t; l++; r--; }
+          if (rg.isStr && rg.ref0) rg.ref0.set(arr.join(''));
+          return 1;
+        }
+        if (expr.name === 'prev_permutation' && expr.args.length >= 2) {
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          if (!rg) return 0;
+          const arr = rg.isStr ? rg.target.split('') : rg.target;
+          const lo = rg.start, hi = rg.end;
+          if (hi - lo < 2) return 0;
+          const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string')
+            ? (String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0)
+            : (x - y);
+          let i = hi - 2;
+          while (i >= lo && cmp(arr[i], arr[i + 1]) <= 0) i--;
+          if (i < lo) {
+            let l = lo, r = hi - 1;
+            while (l < r) { const t = arr[l]; arr[l] = arr[r]; arr[r] = t; l++; r--; }
+            if (rg.isStr && rg.ref0) rg.ref0.set(arr.join(''));
+            return 0;
+          }
+          let j = hi - 1;
+          while (cmp(arr[j], arr[i]) >= 0) j--;
+          const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+          let l = i + 1, r = hi - 1;
+          while (l < r) { const t = arr[l]; arr[l] = arr[r]; arr[r] = t; l++; r--; }
+          if (rg.isStr && rg.ref0) rg.ref0.set(arr.join(''));
+          return 1;
+        }
         if (expr.name === 'sort' && expr.args.length >= 2) {
-          const a0 = evalExpr(expr.args[0], scopes);
-          const target = a0 && a0.__iter ? a0.obj : a0;
-          if (Array.isArray(target)) target.sort((x, y) => (typeof x === 'string' || typeof y === 'string') ? String(x).localeCompare(String(y)) : x - y);
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          if (!rg) return 0;
+          const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string')
+            ? (String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0)
+            : (x - y);
+          if (rg.isStr) {
+            const arr = rg.target.split('');
+            const sub = arr.slice(rg.start, rg.end).sort(cmp);
+            arr.splice(rg.start, sub.length, ...sub);
+            if (rg.ref0) rg.ref0.set(arr.join(''));
+          } else {
+            const sub = rg.target.slice(rg.start, rg.end).sort(cmp);
+            for (let i = 0; i < sub.length; i++) rg.target[rg.start + i] = sub[i];
+          }
           return 0;
         }
         if (expr.name === 'reverse' && expr.args.length >= 2) {
-          const a0 = evalExpr(expr.args[0], scopes);
-          const target = a0 && a0.__iter ? a0.obj : a0;
-          if (Array.isArray(target)) target.reverse();
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          if (!rg) return 0;
+          if (rg.isStr) {
+            const arr = rg.target.split('');
+            const sub = arr.slice(rg.start, rg.end).reverse();
+            arr.splice(rg.start, sub.length, ...sub);
+            if (rg.ref0) rg.ref0.set(arr.join(''));
+          } else {
+            let l = rg.start, r = rg.end - 1;
+            while (l < r) { const t = rg.target[l]; rg.target[l] = rg.target[r]; rg.target[r] = t; l++; r--; }
+          }
           return 0;
         }
         if (expr.name === 'memset' && expr.args.length >= 2) {
@@ -1084,7 +1198,13 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       case 'unary': {
         if (expr.op === '++' || expr.op === '--') {
           const ref = readLValRef(expr.expr, scopes);
-          const nv = (Number(ref.get()) || 0) + (expr.op === '++' ? 1 : -1);
+          const cur = ref.get();
+          let nv;
+          if (typeof cur === 'string' && cur.length === 1 && isNaN(Number(cur))) {
+            nv = String.fromCharCode(cur.charCodeAt(0) + (expr.op === '++' ? 1 : -1));
+          } else {
+            nv = (Number(cur) || 0) + (expr.op === '++' ? 1 : -1);
+          }
           ref.set(nv);
           return nv;
         }
@@ -1095,7 +1215,12 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       }
       case 'postfix': {
         const ref = readLValRef(expr.target, scopes);
-        const old = Number(ref.get()) || 0;
+        const cur = ref.get();
+        if (typeof cur === 'string' && cur.length === 1 && isNaN(Number(cur))) {
+          ref.set(String.fromCharCode(cur.charCodeAt(0) + (expr.op === '++' ? 1 : -1)));
+          return cur;
+        }
+        const old = Number(cur) || 0;
         ref.set(old + (expr.op === '++' ? 1 : -1));
         return old;
       }
@@ -1253,16 +1378,127 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
           return 1;
         }
         if (expr.name === 'sync_with_stdio') return 0;
+        if (expr.name === 'bin') return 0;
+        const resolveRange = (arg0, arg1) => {
+          // Handle v.begin(), v.end()
+          const a0 = evalExpr(arg0, scopes);
+          if (a0 && a0.__iter) {
+            const target = a0.obj;
+            const ref0 = arg0.kind === 'method' ? readLValRef(arg0.target, scopes) : null;
+            return { target, isStr: typeof target === 'string', ref0, start: 0, end: target.length };
+          }
+          // Handle raw array pointer: a + l, a + r
+          const extractPtr = (node) => {
+            if (node.kind === 'var') return { base: node, off: 0 };
+            if (node.kind === 'bin' && node.op === '+') return { base: node.left, off: Math.trunc(evalExpr(node.right, scopes)) };
+            return null;
+          };
+          const p0 = extractPtr(arg0);
+          const p1 = extractPtr(arg1);
+          if (p0 && p1) {
+            const ref0 = readLValRef(p0.base, scopes);
+            const target = ref0.get();
+            if (Array.isArray(target) || typeof target === 'string') {
+              return { target, isStr: typeof target === 'string', ref0, start: p0.off, end: Math.min(p1.off, target.length) };
+            }
+          }
+          return null;
+        };
+        if (expr.name === 'string') {
+          if (expr.args.length >= 2) {
+            const cnt = Math.max(0, Math.trunc(evalExpr(expr.args[0], scopes)));
+            const ch = String(evalExpr(expr.args[1], scopes));
+            return ch.repeat(cnt);
+          }
+          return expr.args.length ? String(evalExpr(expr.args[0], scopes)) : '';
+        }
+        if (expr.name === 'count' && expr.args.length >= 3) {
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          const val = evalExpr(expr.args[2], scopes);
+          if (!rg) return 0;
+          let c = 0;
+          for (let i = rg.start; i < rg.end; i++) if (rg.target[i] == val) c++;
+          return c;
+        }
+        if (expr.name === 'next_permutation' && expr.args.length >= 2) {
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          if (!rg) return 0;
+          const arr = rg.isStr ? rg.target.split('') : rg.target;
+          const lo = rg.start, hi = rg.end;
+          if (hi - lo < 2) return 0;
+          const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string')
+            ? (String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0)
+            : (x - y);
+          let i = hi - 2;
+          while (i >= lo && cmp(arr[i], arr[i + 1]) >= 0) i--;
+          if (i < lo) {
+            let l = lo, r = hi - 1;
+            while (l < r) { const t = arr[l]; arr[l] = arr[r]; arr[r] = t; l++; r--; }
+            if (rg.isStr && rg.ref0) rg.ref0.set(arr.join(''));
+            return 0;
+          }
+          let j = hi - 1;
+          while (cmp(arr[j], arr[i]) <= 0) j--;
+          const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+          let l = i + 1, r = hi - 1;
+          while (l < r) { const t = arr[l]; arr[l] = arr[r]; arr[r] = t; l++; r--; }
+          if (rg.isStr && rg.ref0) rg.ref0.set(arr.join(''));
+          return 1;
+        }
+        if (expr.name === 'prev_permutation' && expr.args.length >= 2) {
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          if (!rg) return 0;
+          const arr = rg.isStr ? rg.target.split('') : rg.target;
+          const lo = rg.start, hi = rg.end;
+          if (hi - lo < 2) return 0;
+          const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string')
+            ? (String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0)
+            : (x - y);
+          let i = hi - 2;
+          while (i >= lo && cmp(arr[i], arr[i + 1]) <= 0) i--;
+          if (i < lo) {
+            let l = lo, r = hi - 1;
+            while (l < r) { const t = arr[l]; arr[l] = arr[r]; arr[r] = t; l++; r--; }
+            if (rg.isStr && rg.ref0) rg.ref0.set(arr.join(''));
+            return 0;
+          }
+          let j = hi - 1;
+          while (cmp(arr[j], arr[i]) >= 0) j--;
+          const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+          let l = i + 1, r = hi - 1;
+          while (l < r) { const t = arr[l]; arr[l] = arr[r]; arr[r] = t; l++; r--; }
+          if (rg.isStr && rg.ref0) rg.ref0.set(arr.join(''));
+          return 1;
+        }
         if (expr.name === 'sort' && expr.args.length >= 2) {
-          const a0 = evalExpr(expr.args[0], scopes);
-          const target = a0 && a0.__iter ? a0.obj : a0;
-          if (Array.isArray(target)) target.sort((x, y) => (typeof x === 'string' || typeof y === 'string') ? String(x).localeCompare(String(y)) : x - y);
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          if (!rg) return 0;
+          const cmp = (x, y) => (typeof x === 'string' || typeof y === 'string')
+            ? (String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0)
+            : (x - y);
+          if (rg.isStr) {
+            const arr = rg.target.split('');
+            const sub = arr.slice(rg.start, rg.end).sort(cmp);
+            arr.splice(rg.start, sub.length, ...sub);
+            if (rg.ref0) rg.ref0.set(arr.join(''));
+          } else {
+            const sub = rg.target.slice(rg.start, rg.end).sort(cmp);
+            for (let i = 0; i < sub.length; i++) rg.target[rg.start + i] = sub[i];
+          }
           return 0;
         }
         if (expr.name === 'reverse' && expr.args.length >= 2) {
-          const a0 = evalExpr(expr.args[0], scopes);
-          const target = a0 && a0.__iter ? a0.obj : a0;
-          if (Array.isArray(target)) target.reverse();
+          const rg = resolveRange(expr.args[0], expr.args[1]);
+          if (!rg) return 0;
+          if (rg.isStr) {
+            const arr = rg.target.split('');
+            const sub = arr.slice(rg.start, rg.end).reverse();
+            arr.splice(rg.start, sub.length, ...sub);
+            if (rg.ref0) rg.ref0.set(arr.join(''));
+          } else {
+            let l = rg.start, r = rg.end - 1;
+            while (l < r) { const t = rg.target[l]; rg.target[l] = rg.target[r]; rg.target[r] = t; l++; r--; }
+          }
           return 0;
         }
         if (expr.name === 'memset' && expr.args.length >= 2) {
@@ -1320,6 +1556,10 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       if (stmt.type.base === 'stringstream' || stmt.type.base === 'istringstream') {
         const src = d.ctorArgs && d.ctorArgs.length ? String(evalExpr(d.ctorArgs[0], scopes)) : '';
         val = { __stream: 'ss', tokens: src.trim() ? src.trim().split(/\s+/) : [], idx: 0 };
+      } else if (stmt.type.kind === 'vector' && d.ctorArgs && d.ctorArgs.length >= 1) {
+        const sz = Math.max(0, Math.min(Math.trunc(evalExpr(d.ctorArgs[0], scopes)), 20000));
+        const fill = d.ctorArgs.length >= 2 ? evalExpr(d.ctorArgs[1], scopes) : 0;
+        val = Array.from({ length: sz }, () => cloneVal(fill));
       } else if (d.init) {
         if (d.init.kind === 'initlist') val = evalInitList(d.init, scopes);
         else val = cloneVal(evalExpr(d.init, scopes));
@@ -1372,15 +1612,24 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
       }
       case 'for_range': {
         const container = evalExpr(stmt.iterable, scopes);
+        const cmpSort = (x, y) => (typeof x === 'string' || typeof y === 'string')
+          ? (String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0)
+          : (x - y);
         let items = [];
         if (typeof container === 'string') items = container.split('');
         else if (Array.isArray(container)) items = [...container];
-        else if (container instanceof Set) items = Array.from(container.values());
-        else if (container instanceof Map) items = Array.from(container.entries()).map(([k, v]) => ({ first: k, second: v }));
-        for (const it of items) {
+        else if (container instanceof Set) items = Array.from(container.values()).sort(cmpSort);
+        else if (container instanceof Map) items = Array.from(container.entries()).sort((a, b) => cmpSort(a[0], b[0])).map(([k, v]) => ({ first: k, second: v }));
+        for (let idx = 0; idx < items.length; idx++) {
+          const it = items[idx];
           if (!judgeMode && steps.length >= maxSteps) { truncated = true; break; }
           const loopScope = new Map();
-          loopScope.set(stmt.varName, it);
+          if (stmt.varIsRef && Array.isArray(container)) {
+            const ci = idx;
+            loopScope.set(stmt.varName, { __reference: { get: () => container[ci], set: (v) => { container[ci] = v; }, name: stmt.varName } });
+          } else {
+            loopScope.set(stmt.varName, it);
+          }
           scopes.push(loopScope);
           try {
             execStmt(stmt.body, scopes);
