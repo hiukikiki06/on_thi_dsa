@@ -1,7 +1,8 @@
 // Ngân hàng đề thi Code PTIT (đầy đủ toàn bộ bài từ bộ đề PDF & ảnh người dùng cung cấp)
 // Mỗi bài có test ví dụ (hiển thị) + test ẩn (chấm điểm tự động AC/WA/TLE/RE)
-import { EXTRA_SINH_QUAYLUI } from './problems_extra_sinh.js?v=6';
-import { EXTRA_DSA_ALL } from './problems_extra_dsa.js?v=6';
+import { EXTRA_SINH_QUAYLUI } from './problems_extra_sinh.js?v=12';
+import { EXTRA_DSA_ALL } from './problems_extra_dsa.js?v=12';
+import { HIDDEN_TESTS } from './hidden_tests.js?v=12';
 
 export const PROBLEM_TOPICS = [
   { id: 'all', label: 'Tất cả' },
@@ -828,3 +829,16 @@ export const PROBLEMS = [
   ...EXTRA_SINH_QUAYLUI,
   ...EXTRA_DSA_ALL
 ];
+
+// Attach verified hidden test cases without duplicating existing inputs
+for (const p of PROBLEMS) {
+  const extra = HIDDEN_TESTS[p.code];
+  if (!extra || !extra.length) continue;
+  const seen = new Set(p.tests.map(t => t.input.trim()));
+  for (const tc of extra) {
+    if (!seen.has(tc.input.trim())) {
+      p.tests.push({ input: tc.input, output: tc.output, isSample: false });
+      seen.add(tc.input.trim());
+    }
+  }
+}
