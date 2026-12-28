@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=14" />
+  <link rel="stylesheet" href="css/styles.css?v=15" />
 </head>
 <body>
   <div class="app-shell">
@@ -25,6 +25,7 @@
         <div class="mode-switch" id="modeSwitch">
           <button class="mode-btn active" data-mode="viz">🌳 Mô phỏng cây</button>
           <button class="mode-btn mode-judge" data-mode="judge">🏆 Chấm bài (Code PTIT)</button>
+          <button class="mode-btn mode-contest" data-mode="contest">🏁 Thi Contest (60p)</button>
         </div>
 
         <div class="legend-bar" id="legendBar">
@@ -187,6 +188,23 @@
     </div>
 
     <!-- ==================== VIEW 2: CODE PTIT JUDGE ==================== -->
+    <div id="contestBanner" class="contest-banner card hidden">
+      <div class="contest-banner-top">
+        <div class="contest-info">
+          <span class="contest-badge">🏁 CONTEST 60 PHÚT</span>
+          <span class="contest-score" id="contestScoreText">AC: 0 / 3</span>
+          <span class="contest-timer" id="contestTimerDisplay">60:00</span>
+        </div>
+        <div class="contest-actions">
+          <button id="btnNewContest" class="btn-secondary btn-sm">🎲 Tạo đề mới</button>
+          <button id="btnPauseContest" class="btn-secondary btn-sm">⏸ Tạm dừng</button>
+          <button id="btnFinishContest" class="btn-ptit btn-sm">✓ Kết thúc Contest</button>
+        </div>
+      </div>
+      <div class="contest-probs" id="contestProbsBar"></div>
+      <div id="contestSummaryBox" class="contest-summary-box hidden"></div>
+    </div>
+
     <div id="judgeView" class="judge-workspace hidden">
       <!-- Problem Bank Sidebar -->
       <aside class="prob-sidebar card">
@@ -294,6 +312,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=14"></script>
+  <script type="module" src="js/app.js?v=15"></script>
 </body>
 </html>

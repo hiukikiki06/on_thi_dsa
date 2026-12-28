@@ -1,12 +1,14 @@
-import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=14';
-import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=14';
-import { runCppTrace, runCppJudge } from './cpp_engine.js?v=14';
-import { runOnlineCppJudge } from './online_judge.js?v=14';
-import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=14';
+import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=15';
+import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=15';
+import { runCppTrace, runCppJudge } from './cpp_engine.js?v=15';
+import { runOnlineCppJudge } from './online_judge.js?v=15';
+import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=15';
 
 const STORAGE_KEY_STATUS = 'ptit_dsa_status_v1';
 const STORAGE_KEY_SUBS = 'ptit_dsa_subs_v1';
 const STORAGE_KEY_DRAFTS = 'ptit_dsa_drafts_v1';
+const STORAGE_KEY_CONTEST = 'ptit_dsa_contest_v1';
+const CONTEST_DURATION_SEC = 60 * 60; // 60 minutes
 
 const state = {
   appMode: 'viz', // 'viz' | 'judge'
@@ -29,7 +31,9 @@ const state = {
   currentProblemCode: PROBLEMS[0].code,
   problemStatus: loadJson(STORAGE_KEY_STATUS, {}),
   submissions: loadJson(STORAGE_KEY_SUBS, []),
-  drafts: loadJson(STORAGE_KEY_DRAFTS, {})
+  drafts: loadJson(STORAGE_KEY_DRAFTS, {}),
+  contest: loadJson(STORAGE_KEY_CONTEST, null),
+  contestTimer: null
 };
 
 function loadJson(key, fallback) {
@@ -52,6 +56,14 @@ const els = {
   legendBar: $('legendBar'),
   vizNavStrip: $('vizNavStrip'),
   vizView: $('vizView'),
+  contestBanner: $('contestBanner'),
+  contestScoreText: $('contestScoreText'),
+  contestTimerDisplay: $('contestTimerDisplay'),
+  btnNewContest: $('btnNewContest'),
+  btnPauseContest: $('btnPauseContest'),
+  btnFinishContest: $('btnFinishContest'),
+  contestProbsBar: $('contestProbsBar'),
+  contestSummaryBox: $('contestSummaryBox'),
   judgeView: $('judgeView'),
   // Viz elements
   vizLabelLeft: $('vizLabelLeft'),
@@ -141,17 +153,37 @@ function switchAppMode(mode) {
     b.classList.toggle('active', b.dataset.mode === mode);
   });
 
-  if (mode === 'judge') {
+  if (mode === 'judge' || mode === 'contest') {
     els.vizView.classList.add('hidden');
     els.vizNavStrip.classList.add('hidden');
     els.legendBar.classList.add('hidden');
     els.judgeView.classList.remove('hidden');
-    els.pageTitle.innerHTML = 'Hệ Thống Chấm Bài <span class="title-accent">Code PTIT</span>';
-    renderTopicPills();
-    renderProblemList();
-    selectProblem(state.currentProblemCode);
-    renderSubHistory();
+
+    if (mode === 'contest') {
+      els.contestBanner.classList.remove('hidden');
+      els.pageTitle.innerHTML = 'Thi Contest <span class="title-accent">60 Phút (Sinh · Cây · Stack)</span>';
+      if (!state.contest || !Array.isArray(state.contest.codes) || state.contest.codes.length !== 3) {
+        createNewContest();
+      } else {
+        startContestTick();
+        renderContestBanner();
+        selectProblem(state.contest.codes.includes(state.currentProblemCode) ? state.currentProblemCode : state.contest.codes[0]);
+      }
+      renderTopicPills();
+      renderProblemList();
+      renderSubHistory();
+    } else {
+      stopContestTick();
+      els.contestBanner.classList.add('hidden');
+      els.pageTitle.innerHTML = 'Hệ Thống Chấm Bài <span class="title-accent">Code PTIT</span>';
+      renderTopicPills();
+      renderProblemList();
+      selectProblem(state.currentProblemCode);
+      renderSubHistory();
+    }
   } else {
+    stopContestTick();
+    els.contestBanner.classList.add('hidden');
     els.judgeView.classList.add('hidden');
     els.vizView.classList.remove('hidden');
     els.vizNavStrip.classList.remove('hidden');
@@ -159,6 +191,134 @@ function switchAppMode(mode) {
     applySimHeader();
     renderCurrentStep();
   }
+}
+
+// ============================================================
+// CONTEST 60-MINUTE MODE (Bài 1: Sinh, Bài 2: Cây, Bài 3: Stack)
+// ============================================================
+function pickRandom(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function formatTimer(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function stopContestTick() {
+  if (state.contestTimer) {
+    clearInterval(state.contestTimer);
+    state.contestTimer = null;
+  }
+}
+
+function startContestTick() {
+  stopContestTick();
+  if (!state.contest || state.contest.paused || state.contest.finished) return;
+  state.contestTimer = setInterval(() => {
+    if (!state.contest || state.contest.paused || state.contest.finished) {
+      stopContestTick();
+      return;
+    }
+    state.contest.remainingSec = Math.max(0, state.contest.remainingSec - 1);
+    saveJson(STORAGE_KEY_CONTEST, state.contest);
+    updateContestTimerUI();
+    if (state.contest.remainingSec <= 0) {
+      finishContest(true);
+    }
+  }, 1000);
+}
+
+function updateContestTimerUI() {
+  if (!state.contest) return;
+  const rem = state.contest.remainingSec;
+  els.contestTimerDisplay.textContent = formatTimer(rem);
+  els.contestTimerDisplay.classList.remove('warning', 'danger');
+  if (rem <= 300) els.contestTimerDisplay.classList.add('danger');
+  else if (rem <= 600) els.contestTimerDisplay.classList.add('warning');
+  els.btnPauseContest.textContent = state.contest.paused ? '▶ Tiếp tục' : '⏸ Tạm dừng';
+  els.btnPauseContest.disabled = !!state.contest.finished;
+  els.btnFinishContest.disabled = !!state.contest.finished;
+}
+
+function createNewContest() {
+  const sinhList = PROBLEMS.filter(p => p.topic === 'sinh');
+  const treeList = PROBLEMS.filter(p => p.topic === 'tree');
+  const stackList = PROBLEMS.filter(p => p.topic === 'stack');
+  const p1 = pickRandom(sinhList);
+  const p2 = pickRandom(treeList);
+  const p3 = pickRandom(stackList);
+
+  state.contest = {
+    codes: [p1.code, p2.code, p3.code],
+    labels: ['Bài 1 · Sinh kế tiếp', 'Bài 2 · Cây nhị phân', 'Bài 3 · Ngăn xếp (Stack)'],
+    statuses: { [p1.code]: 'NEW', [p2.code]: 'NEW', [p3.code]: 'NEW' },
+    solvedAt: {},
+    remainingSec: CONTEST_DURATION_SEC,
+    paused: false,
+    finished: false,
+    createdAt: Date.now()
+  };
+  saveJson(STORAGE_KEY_CONTEST, state.contest);
+  els.contestSummaryBox.classList.add('hidden');
+  startContestTick();
+  renderContestBanner();
+  selectProblem(p1.code);
+}
+
+function togglePauseContest() {
+  if (!state.contest || state.contest.finished) return;
+  state.contest.paused = !state.contest.paused;
+  saveJson(STORAGE_KEY_CONTEST, state.contest);
+  if (state.contest.paused) stopContestTick();
+  else startContestTick();
+  updateContestTimerUI();
+}
+
+function finishContest(autoExpired = false) {
+  if (!state.contest) return;
+  state.contest.finished = true;
+  state.contest.paused = false;
+  stopContestTick();
+  saveJson(STORAGE_KEY_CONTEST, state.contest);
+  renderContestBanner();
+  const acCount = state.contest.codes.filter(c => state.contest.statuses[c] === 'AC').length;
+  const usedSec = CONTEST_DURATION_SEC - state.contest.remainingSec;
+  els.contestSummaryBox.classList.remove('hidden');
+  els.contestSummaryBox.innerHTML = `
+    <strong>${autoExpired ? '⏰ Hết giờ làm bài!' : '🎉 Đã kết thúc Contest!'}</strong>
+    Kết quả: <strong>${acCount} / 3 bài AC</strong> · Thời gian làm bài: <strong>${formatTimer(usedSec)}</strong>.
+    ${state.contest.codes.map((c, i) => {
+      const st = state.contest.statuses[c] || 'NEW';
+      const at = state.contest.solvedAt[c] ? ` (AC lúc ${state.contest.solvedAt[c]})` : '';
+      return `<br/>• ${state.contest.labels[i]} (<code>${c}</code>): <strong>${st}</strong>${at}`;
+    }).join('')}
+  `;
+}
+
+function renderContestBanner() {
+  if (!state.contest) return;
+  const acCount = state.contest.codes.filter(c => state.contest.statuses[c] === 'AC').length;
+  els.contestScoreText.textContent = `AC: ${acCount} / 3`;
+  updateContestTimerUI();
+
+  els.contestProbsBar.innerHTML = state.contest.codes.map((code, idx) => {
+    const p = PROBLEMS.find(x => x.code === code);
+    const st = state.contest.statuses[code] || 'NEW';
+    const isAct = state.currentProblemCode === code;
+    const isAc = st === 'AC';
+    return `
+      <button class="contest-prob-card${isAct ? ' active' : ''}${isAc ? ' is-ac' : ''}" data-ccode="${code}">
+        <div style="min-width:0;">
+          <div class="contest-prob-label">${state.contest.labels[idx]}</div>
+          <div class="contest-prob-name">${escapeHtml(code)} — ${escapeHtml(p?.title || '')}</div>
+        </div>
+        <span class="status-badge badge-${st}">${st}</span>
+      </button>
+    `;
+  }).join('');
 }
 
 // ============================================================
@@ -634,6 +794,7 @@ function selectProblem(code) {
   els.judgeCodeEditor.value = state.drafts[p.code] || `#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    // Code giải bài ${p.code}\n    \n    return 0;\n}`;
   els.verdictCard.classList.add('hidden');
   renderProblemList();
+  if (state.appMode === 'contest' && state.contest) renderContestBanner();
 }
 
 async function runJudge(sampleOnly = false) {
@@ -758,6 +919,17 @@ async function runJudge(sampleOnly = false) {
   if (!sampleOnly) {
     state.problemStatus[p.code] = finalVerdict;
     saveJson(STORAGE_KEY_STATUS, state.problemStatus);
+    if (state.appMode === 'contest' && state.contest && state.contest.codes.includes(p.code)) {
+      const prev = state.contest.statuses[p.code];
+      if (prev !== 'AC') {
+        state.contest.statuses[p.code] = finalVerdict;
+        if (finalVerdict === 'AC') {
+          state.contest.solvedAt[p.code] = formatTimer(CONTEST_DURATION_SEC - state.contest.remainingSec);
+        }
+        saveJson(STORAGE_KEY_CONTEST, state.contest);
+      }
+      renderContestBanner();
+    }
     state.submissions.unshift({
       time: new Date().toLocaleTimeString('vi-VN'),
       code: p.code,
@@ -896,6 +1068,17 @@ els.cppFileInput.addEventListener('change', (e) => {
   const r = new FileReader();
   r.onload = () => { els.cppCodeInput.value = String(r.result || ''); executeCustomCpp(); };
   r.readAsText(file, 'utf-8');
+});
+
+// Contest events
+els.btnNewContest.addEventListener('click', () => {
+  createNewContest();
+});
+els.btnPauseContest.addEventListener('click', togglePauseContest);
+els.btnFinishContest.addEventListener('click', () => finishContest(false));
+els.contestProbsBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('.contest-prob-card');
+  if (btn) selectProblem(btn.dataset.ccode);
 });
 
 // Judge events
