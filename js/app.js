@@ -1,8 +1,8 @@
-import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=13';
-import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=13';
-import { runCppTrace, runCppJudge } from './cpp_engine.js?v=13';
-import { runOnlineCppJudge } from './online_judge.js?v=13';
-import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=13';
+import { CATEGORIES, CPP_TEMPLATES } from './algorithms.js?v=14';
+import { renderTree, renderGraphAndTree, renderStackView, renderAuxDPTable } from './renderer.js?v=14';
+import { runCppTrace, runCppJudge } from './cpp_engine.js?v=14';
+import { runOnlineCppJudge } from './online_judge.js?v=14';
+import { PROBLEMS, PROBLEM_TOPICS } from './problems.js?v=14';
 
 const STORAGE_KEY_STATUS = 'ptit_dsa_status_v1';
 const STORAGE_KEY_SUBS = 'ptit_dsa_subs_v1';
@@ -109,6 +109,9 @@ const els = {
   stmtInput: $('stmtInput'),
   stmtOutput: $('stmtOutput'),
   stmtSamples: $('stmtSamples'),
+  allTcDetails: $('allTcDetails'),
+  allTcCount: $('allTcCount'),
+  allTcList: $('allTcList'),
   judgeFileInput: $('judgeFileInput'),
   judgeEngineSelect: $('judgeEngineSelect'),
   judgeCodeEditor: $('judgeCodeEditor'),
@@ -603,6 +606,31 @@ function selectProblem(code) {
     </div>
   `).join('');
 
+  // Render full Test Case viewer (always accessible even before AC)
+  els.allTcCount.textContent = String(p.tests.length);
+  els.allTcDetails.open = false;
+  els.allTcList.innerHTML = p.tests.map((tc, idx) => `
+    <div class="all-tc-item">
+      <div class="all-tc-item-head">
+        <span style="display:inline-flex;align-items:center;gap:6px;">
+          Test Case #${idx + 1}
+          <span class="tc-tag ${tc.isSample ? 'tc-tag-sample' : 'tc-tag-hidden'}">${tc.isSample ? 'Ví dụ' : 'Test ẩn'}</span>
+        </span>
+        <button class="btn-ghost btn-xs copy-sample-btn" data-text="${encodeURIComponent(tc.input)}">Copy Input</button>
+      </div>
+      <div class="sample-grid" style="margin-top:0;">
+        <div class="sample-box">
+          <div class="sample-box-head"><span>Input</span></div>
+          <pre>${escapeHtml(tc.input)}</pre>
+        </div>
+        <div class="sample-box">
+          <div class="sample-box-head"><span>Output chuẩn</span></div>
+          <pre>${escapeHtml(tc.output)}</pre>
+        </div>
+      </div>
+    </div>
+  `).join('');
+
   els.judgeCodeEditor.value = state.drafts[p.code] || `#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    // Code giải bài ${p.code}\n    \n    return 0;\n}`;
   els.verdictCard.classList.add('hidden');
   renderProblemList();
@@ -714,8 +742,12 @@ async function runJudge(sampleOnly = false) {
         </span>
       </div>
       ${r.error ? `<div style="margin-top:6px;font-size:0.78rem;color:#991b1b;font-family:JetBrains Mono,monospace;">${escapeHtml(r.error)}</div>` : ''}
-      ${r.verdict === 'WA' && r.isSample ? `
-        <div class="tc-diff">
+      ${r.verdict === 'WA' ? `
+        <div style="margin-top:6px;">
+          <div class="mini-label">INPUT</div>
+          <pre style="margin:0 0 6px;padding:6px 8px;border-radius:6px;font-family:var(--font-mono);font-size:0.75rem;background:#ffffff;border:1px solid var(--border);overflow-x:auto;">${escapeHtml(r.input)}</pre>
+        </div>
+        <div class="tc-diff" style="margin-top:0;">
           <div><div class="mini-label">OUTPUT ĐÚNG</div><pre>${escapeHtml(r.expected)}</pre></div>
           <div><div class="mini-label">OUTPUT CỦA BẠN</div><pre>${escapeHtml(r.actual || '(rỗng)')}</pre></div>
         </div>
@@ -886,6 +918,16 @@ els.probList.addEventListener('click', (e) => {
 });
 
 els.stmtSamples.addEventListener('click', (e) => {
+  const btn = e.target.closest('.copy-sample-btn');
+  if (!btn) return;
+  const txt = decodeURIComponent(btn.dataset.text || '');
+  navigator.clipboard?.writeText(txt);
+  const old = btn.textContent;
+  btn.textContent = '✓ Đã copy';
+  setTimeout(() => { btn.textContent = old; }, 1200);
+});
+
+els.allTcList.addEventListener('click', (e) => {
   const btn = e.target.closest('.copy-sample-btn');
   if (!btn) return;
   const txt = decodeURIComponent(btn.dataset.text || '');

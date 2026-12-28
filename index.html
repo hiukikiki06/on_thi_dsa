@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=13" />
+  <link rel="stylesheet" href="css/styles.css?v=14" />
 </head>
 <body>
   <div class="app-shell">
@@ -229,6 +229,16 @@
             <h3>Ví dụ</h3>
             <div id="stmtSamples"></div>
           </div>
+
+          <div class="stmt-section" style="margin-bottom:0;">
+            <details class="all-tc-details" id="allTcDetails">
+              <summary class="all-tc-summary">
+                <span>📋 Xem tất cả Test Cases (<span id="allTcCount">0</span> TC — gồm cả test ẩn)</span>
+                <span class="all-tc-hint">Bấm để mở / thu gọn</span>
+              </summary>
+              <div id="allTcList" class="all-tc-list"></div>
+            </details>
+          </div>
         </article>
 
         <!-- Code Editor -->
@@ -284,6 +294,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=13"></script>
+  <script type="module" src="js/app.js?v=14"></script>
 </body>
 </html>
