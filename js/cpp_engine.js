@@ -455,6 +455,17 @@ class Parser {
       return { kind: 'for', init, cond, update, body, line: t.line };
     }
 
+    if (this.is('do')) {
+      this.next();
+      const body = this.parseStmt();
+      this.expect('while');
+      this.expect('(');
+      const cond = this.parseExpr();
+      this.expect(')');
+      this.match(';');
+      return { kind: 'do_while', body, cond, line: t.line };
+    }
+
     if (this.is('while')) {
       this.next();
       this.expect('(');
@@ -1050,27 +1061,44 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         if (expr.name === 'sync_with_stdio') return 0;
         if (expr.name === 'bin') return 0;
         const resolveRange = (arg0, arg1) => {
-          // Handle v.begin(), v.end()
-          const a0 = evalExpr(arg0, scopes);
-          if (a0 && a0.__iter) {
-            const target = a0.obj;
-            const ref0 = arg0.kind === 'method' ? readLValRef(arg0.target, scopes) : null;
-            return { target, isStr: typeof target === 'string', ref0, start: 0, end: target.length };
-          }
-          // Handle raw array pointer: a + l, a + r
-          const extractPtr = (node) => {
-            if (node.kind === 'var') return { base: node, off: 0 };
-            if (node.kind === 'bin' && node.op === '+') return { base: node.left, off: Math.trunc(evalExpr(node.right, scopes)) };
+          // Recursively resolve pointer or iterator arithmetic:
+          // e.g. a, a+n, a+1, a+n+1, v.begin(), v.begin()+k, v.end(), v.end()-1
+          const resolveEndpoint = (node) => {
+            if (!node) return null;
+            if (node.kind === 'method' && ['begin', 'end'].includes(node.method)) {
+              const ref0 = readLValRef(node.target, scopes);
+              const target = ref0.get();
+              if (Array.isArray(target) || typeof target === 'string') {
+                return { ref0, target, isStr: typeof target === 'string', idx: node.method === 'end' ? target.length : 0 };
+              }
+              return null;
+            }
+            if (node.kind === 'var') {
+              const env = getEnv(scopes, node.name);
+              if (!env) return null;
+              const val = env.get(node.name);
+              if (Array.isArray(val) || typeof val === 'string') {
+                const ref0 = { get: () => env.get(node.name), set: (v) => env.set(node.name, v), name: node.name };
+                return { ref0, target: val, isStr: typeof val === 'string', idx: 0 };
+              }
+              return null;
+            }
+            if (node.kind === 'bin' && (node.op === '+' || node.op === '-')) {
+              const leftPtr = resolveEndpoint(node.left);
+              if (leftPtr) {
+                const delta = Math.trunc(evalExpr(node.right, scopes));
+                return { ...leftPtr, idx: leftPtr.idx + (node.op === '+' ? delta : -delta) };
+              }
+            }
             return null;
           };
-          const p0 = extractPtr(arg0);
-          const p1 = extractPtr(arg1);
+
+          const p0 = resolveEndpoint(arg0);
+          const p1 = resolveEndpoint(arg1);
           if (p0 && p1) {
-            const ref0 = readLValRef(p0.base, scopes);
-            const target = ref0.get();
-            if (Array.isArray(target) || typeof target === 'string') {
-              return { target, isStr: typeof target === 'string', ref0, start: p0.off, end: Math.min(p1.off, target.length) };
-            }
+            const start = Math.max(0, p0.idx);
+            const end = Math.max(start, Math.min(p1.idx, p0.target.length));
+            return { target: p0.target, isStr: p0.isStr, ref0: p0.ref0, start, end };
           }
           return null;
         };
@@ -1380,27 +1408,44 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         if (expr.name === 'sync_with_stdio') return 0;
         if (expr.name === 'bin') return 0;
         const resolveRange = (arg0, arg1) => {
-          // Handle v.begin(), v.end()
-          const a0 = evalExpr(arg0, scopes);
-          if (a0 && a0.__iter) {
-            const target = a0.obj;
-            const ref0 = arg0.kind === 'method' ? readLValRef(arg0.target, scopes) : null;
-            return { target, isStr: typeof target === 'string', ref0, start: 0, end: target.length };
-          }
-          // Handle raw array pointer: a + l, a + r
-          const extractPtr = (node) => {
-            if (node.kind === 'var') return { base: node, off: 0 };
-            if (node.kind === 'bin' && node.op === '+') return { base: node.left, off: Math.trunc(evalExpr(node.right, scopes)) };
+          // Recursively resolve pointer or iterator arithmetic:
+          // e.g. a, a+n, a+1, a+n+1, v.begin(), v.begin()+k, v.end(), v.end()-1
+          const resolveEndpoint = (node) => {
+            if (!node) return null;
+            if (node.kind === 'method' && ['begin', 'end'].includes(node.method)) {
+              const ref0 = readLValRef(node.target, scopes);
+              const target = ref0.get();
+              if (Array.isArray(target) || typeof target === 'string') {
+                return { ref0, target, isStr: typeof target === 'string', idx: node.method === 'end' ? target.length : 0 };
+              }
+              return null;
+            }
+            if (node.kind === 'var') {
+              const env = getEnv(scopes, node.name);
+              if (!env) return null;
+              const val = env.get(node.name);
+              if (Array.isArray(val) || typeof val === 'string') {
+                const ref0 = { get: () => env.get(node.name), set: (v) => env.set(node.name, v), name: node.name };
+                return { ref0, target: val, isStr: typeof val === 'string', idx: 0 };
+              }
+              return null;
+            }
+            if (node.kind === 'bin' && (node.op === '+' || node.op === '-')) {
+              const leftPtr = resolveEndpoint(node.left);
+              if (leftPtr) {
+                const delta = Math.trunc(evalExpr(node.right, scopes));
+                return { ...leftPtr, idx: leftPtr.idx + (node.op === '+' ? delta : -delta) };
+              }
+            }
             return null;
           };
-          const p0 = extractPtr(arg0);
-          const p1 = extractPtr(arg1);
+
+          const p0 = resolveEndpoint(arg0);
+          const p1 = resolveEndpoint(arg1);
           if (p0 && p1) {
-            const ref0 = readLValRef(p0.base, scopes);
-            const target = ref0.get();
-            if (Array.isArray(target) || typeof target === 'string') {
-              return { target, isStr: typeof target === 'string', ref0, start: p0.off, end: Math.min(p1.off, target.length) };
-            }
+            const start = Math.max(0, p0.idx);
+            const end = Math.max(start, Math.min(p1.idx, p0.target.length));
+            return { target: p0.target, isStr: p0.isStr, ref0: p0.ref0, start, end };
           }
           return null;
         };
@@ -1665,6 +1710,20 @@ export function runCppTrace(sourceCode, stdinText = '', opts = {}) {
         } finally {
           scopes.pop();
         }
+        return;
+      }
+      case 'do_while': {
+        let iter = 0;
+        do {
+          if (++iter > maxLoopIters || (!judgeMode && steps.length >= maxSteps)) { truncated = true; break; }
+          try {
+            execStmt(stmt.body, scopes);
+          } catch (sig) {
+            if (sig instanceof BreakSignal) break;
+            if (sig instanceof ContinueSignal) continue;
+            throw sig;
+          }
+        } while (evalExpr(stmt.cond, scopes));
         return;
       }
       case 'while': {
