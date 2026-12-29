@@ -1,0 +1,1 @@
+{"name":"Local: DSA02012_so_cach_di_chuyen_trong_ma_tran","url":"d:\\dsa_c++\\DSA02012_so_cach_di_chuyen_trong_ma_tran.cpp","tests":[{"id":1795837660387,"input":"2\n2  3\n1  2  3\n4  5  6\n2  2\n1  2\n3  4","output":"3\n2"}],"interactive":false,"memoryLimit":1024,"timeLimit":3000,"srcPath":"d:\\dsa_c++\\DSA02012_so_cach_di_chuyen_trong_ma_tran.cpp","group":"local","local":true}

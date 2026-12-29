@@ -1,0 +1,1 @@
+{"name":"Local: stack","url":"d:\\dsa_c++\\contest\\ct2\\stack.cpp","tests":[{"id":1798517078421,"input":"2\n(((X))(((Y))))\n(b)((c)()","output":""}],"interactive":false,"memoryLimit":1024,"timeLimit":3000,"srcPath":"d:\\dsa_c++\\contest\\ct2\\stack.cpp","group":"local","local":true}

@@ -1,0 +1,1 @@
+{"name":"Local: DSAP017_so_loc_phat","url":"d:\\dsa_c++\\de_thi_sinh_cac_nam\\DSAP017_so_loc_phat.cpp","tests":[{"id":1798093739179,"input":"2\n2\n3","output":"4\n66 68 86 88\n8\n666 668 686 688 866 868 886 888"}],"interactive":false,"memoryLimit":1024,"timeLimit":3000,"srcPath":"d:\\dsa_c++\\de_thi_sinh_cac_nam\\DSAP017_so_loc_phat.cpp","group":"local","local":true}

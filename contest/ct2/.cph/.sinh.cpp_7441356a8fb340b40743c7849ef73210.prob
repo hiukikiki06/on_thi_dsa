@@ -1,0 +1,1 @@
+{"name":"Local: sinh","url":"d:\\dsa_c++\\contest\\ct2\\sinh.cpp","tests":[{"id":1798514475836,"input":"2\n21\n104","output":"12\n21\n14\n41\n104\n140\n401\n410"}],"interactive":false,"memoryLimit":1024,"timeLimit":3000,"srcPath":"d:\\dsa_c++\\contest\\ct2\\sinh.cpp","group":"local","local":true}

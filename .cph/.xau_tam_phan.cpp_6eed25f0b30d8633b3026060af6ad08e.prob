@@ -1,0 +1,1 @@
+{"name":"Local: xau_tam_phan","url":"d:\\dsa_c++\\xau_tam_phan.cpp","tests":[{"id":1795897073226,"input":"3","output":"2: 001\n4: 010\n6: 012\n8: 021\n10: 100\n12: 102\n14: 111\n16: 120\n18: 122\n20: 201\n22: 210\n24: 212\n26: 221"}],"interactive":false,"memoryLimit":1024,"timeLimit":3000,"srcPath":"d:\\dsa_c++\\xau_tam_phan.cpp","group":"local","local":true}

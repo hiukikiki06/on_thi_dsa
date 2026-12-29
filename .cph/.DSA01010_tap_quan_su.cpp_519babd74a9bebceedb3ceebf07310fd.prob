@@ -1,0 +1,1 @@
+{"name":"Local: DSA01010_tap_quan_su","url":"d:\\dsa_c++\\DSA01010_tap_quan_su.cpp","tests":[{"id":1795417683586,"input":"3\n5 3\n1 3 5\n5 3\n1 4 5\n6 4\n3 4 5 6","output":"1\n2\n4"}],"interactive":false,"memoryLimit":1024,"timeLimit":3000,"srcPath":"d:\\dsa_c++\\DSA01010_tap_quan_su.cpp","group":"local","local":true}

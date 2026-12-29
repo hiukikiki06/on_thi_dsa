@@ -1,0 +1,1 @@
+{"name":"Local: DSA_P137_DUYET_RNL_CO_STRING","url":"d:\\dsa_c++\\cay_nhi_phan\\DSA_P137_DUYET_RNL_CO_STRING.cpp","tests":[{"id":1798083068534,"input":"1 \n1 2 3 N N 4 6 N 5 N N 7 N\n","output":"6 3 5 7 4 1 2"}],"interactive":false,"memoryLimit":1024,"timeLimit":3000,"srcPath":"d:\\dsa_c++\\cay_nhi_phan\\DSA_P137_DUYET_RNL_CO_STRING.cpp","group":"local","local":true}
