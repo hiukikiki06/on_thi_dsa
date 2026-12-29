@@ -1,0 +1,1 @@
+{"name":"Local: sinh","url":"d:\\dsa_c++\\contest\\ct4\\sinh.cpp","tests":[{"id":1798535131605,"input":"4\n3 5 3","output":"3333\n3335\n3353\n3355\n3533\n3535\n3553\n3555\n5333\n5335\n5353\n5355\n5533\n5535\n5553\n5555"}],"interactive":false,"memoryLimit":1024,"timeLimit":3000,"srcPath":"d:\\dsa_c++\\contest\\ct4\\sinh.cpp","group":"local","local":true}
