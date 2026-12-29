@@ -1,8 +1,10 @@
 // Ngân hàng đề thi Code PTIT (đầy đủ toàn bộ bài từ bộ đề PDF & ảnh người dùng cung cấp)
 // Mỗi bài có test ví dụ (hiển thị) + test ẩn (chấm điểm tự động AC/WA/TLE/RE)
-import { EXTRA_SINH_QUAYLUI } from './problems_extra_sinh.js?v=13';
-import { EXTRA_DSA_ALL } from './problems_extra_dsa.js?v=13';
-import { HIDDEN_TESTS } from './hidden_tests.js?v=13';
+import { EXTRA_SINH_QUAYLUI } from './problems_extra_sinh.js?v=16';
+import { EXTRA_DSA_ALL } from './problems_extra_dsa.js?v=16';
+import { HIDDEN_TESTS } from './hidden_tests.js?v=16';
+import { FULL_STATEMENTS_A } from './full_statements_a.js?v=16';
+import { FULL_STATEMENTS_B } from './full_statements_b.js?v=16';
 
 export const PROBLEM_TOPICS = [
   { id: 'all', label: 'Tất cả' },
@@ -831,7 +833,14 @@ export const PROBLEMS = [
 ];
 
 // Attach verified hidden test cases without duplicating existing inputs
+const FULL_STATEMENTS = { ...FULL_STATEMENTS_A, ...FULL_STATEMENTS_B };
 for (const p of PROBLEMS) {
+  const full = FULL_STATEMENTS[p.code];
+  if (full) {
+    if (full.desc) p.desc = full.desc;
+    if (full.inputDesc) p.inputDesc = full.inputDesc;
+    if (full.outputDesc) p.outputDesc = full.outputDesc;
+  }
   const extra = HIDDEN_TESTS[p.code];
   if (!extra || !extra.length) continue;
   const seen = new Set(p.tests.map(t => t.input.trim()));
